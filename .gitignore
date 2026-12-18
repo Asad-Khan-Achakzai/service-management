@@ -1,0 +1,17 @@
+node_modules
+.pnpm-store
+dist
+.next
+build
+coverage
+*.log
+.DS_Store
+
+# env files (committed example only)
+.env
+.env.local
+.env.*.local
+
+# runtime data
+data/uploads
+apps/api/data

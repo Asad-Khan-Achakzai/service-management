@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Build the shared package first so the API and web resolve its compiled output
+      # (dist + .d.ts). `prepare` also builds it on install, but we build explicitly to
+      # be deterministic regardless of pnpm's workspace lifecycle behaviour.
+      - run: pnpm --filter @vsp/shared build
+      - run: pnpm --filter @vsp/shared typecheck
+      - run: pnpm --filter @vsp/api lint
+      - run: pnpm --filter @vsp/api typecheck
+      # API integration tests run against an in-memory MongoDB replica set
+      # (mongodb-memory-server), so no external service is needed.
+      - run: pnpm --filter @vsp/api test
+      - run: pnpm --filter @vsp/api build
+      - run: pnpm --filter @vsp/web build
+        env:
+          API_URL: http://127.0.0.1:4000

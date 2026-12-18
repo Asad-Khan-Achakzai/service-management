@@ -1,0 +1,23 @@
+import { afterAll, afterEach, beforeAll } from 'vitest';
+import mongoose from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+
+let replset: MongoMemoryReplSet;
+
+beforeAll(async () => {
+  // A single-node replica set: transactions and change streams require one.
+  replset = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  await mongoose.connect(replset.getUri(), { dbName: 'test' });
+}, 120000);
+
+afterEach(async () => {
+  const db = mongoose.connection.db;
+  if (!db) return;
+  const collections = await db.collections();
+  await Promise.all(collections.map(c => c.deleteMany({})));
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (replset) await replset.stop();
+});
