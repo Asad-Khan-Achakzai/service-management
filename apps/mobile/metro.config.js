@@ -10,8 +10,9 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules')
 ];
+const mobileReact = path.resolve(projectRoot, 'node_modules/react');
 config.resolver.extraNodeModules = {
-  react: path.resolve(workspaceRoot, 'node_modules/react')
+  react: require('fs').existsSync(mobileReact) ? mobileReact : path.resolve(workspaceRoot, 'node_modules/react')
 };
 
 module.exports = config;

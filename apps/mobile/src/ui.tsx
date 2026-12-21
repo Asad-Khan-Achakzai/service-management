@@ -18,7 +18,7 @@ import { formatMoney, type MoneyConfig } from './money';
 
 export function Screen({ children, scroll = true, footer }: { children: ReactNode; scroll?: boolean; footer?: ReactNode }) {
   const body = scroll ? (
-    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[styles.page, footer ? styles.pageWithFooter : null]} keyboardShouldPersistTaps="handled">
       {children}
     </ScrollView>
   ) : (
@@ -26,7 +26,7 @@ export function Screen({ children, scroll = true, footer }: { children: ReactNod
   );
   return (
     <SafeAreaView style={styles.shell} edges={['top', 'left', 'right']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
         {body}
         {footer}
       </KeyboardAvoidingView>
@@ -214,6 +214,7 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
 const styles = StyleSheet.create({
   shell: { flex: 1, backgroundColor: colors.background },
   page: { padding: space.md, gap: space.sm, paddingBottom: space.xl },
+  pageWithFooter: { paddingBottom: 120 },
   header: { gap: 4, marginBottom: space.xs },
   back: { minHeight: touch, justifyContent: 'center', alignSelf: 'flex-start' },
   backLabel: { color: colors.primary, fontSize: 16, fontWeight: '600' },

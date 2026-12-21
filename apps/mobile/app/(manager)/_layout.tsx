@@ -14,7 +14,8 @@ export default function ManagerLayout() {
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.muted,
           tabBarStyle: { minHeight: touch + 8, backgroundColor: colors.card, borderTopColor: colors.border },
-          tabBarLabelStyle: { fontSize: 12, fontWeight: '600' }
+          tabBarLabelStyle: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
+          tabBarIconStyle: { display: 'none' }
         }}
       >
         <Tabs.Screen name="index" options={{ title: 'Home' }} />

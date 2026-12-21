@@ -21,7 +21,10 @@ export default function DispatchRoute() {
   const recs = useQuery({
     queryKey: keys.recommendations(selected?.id ?? ''),
     enabled: Boolean(selected),
-    queryFn: async () => (await api<{ candidates: Candidate[] }>(`/services/${selected!.id}/recommendations`)).data.candidates
+    queryFn: async () => {
+      const result = await api<Candidate[]>(`/services/${selected!.id}/recommendations`);
+      return Array.isArray(result.data) ? result.data : [];
+    }
   });
 
   async function assign(driverId: string) {

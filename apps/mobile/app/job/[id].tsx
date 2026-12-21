@@ -66,6 +66,8 @@ export default function DriverJobRoute() {
         method: 'POST',
         body: decision === 'rejected' ? { decision, reason: reason.trim() } : { decision }
       });
+      await queryClient.invalidateQueries({ queryKey: keys.driverJobs(true) });
+      await queryClient.invalidateQueries({ queryKey: keys.driverJob(id) });
       if (decision === 'rejected') {
         router.back();
         return;
