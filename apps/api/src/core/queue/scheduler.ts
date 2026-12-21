@@ -21,9 +21,11 @@ export function registerScheduledTask(task: ScheduledTask): void {
 
 export function startScheduler(): void {
   for (const task of tasks) {
-    const timer = setInterval(() => {
+    const run = () => {
       task.run().catch(err => logger.error({ err, task: task.name }, 'scheduled task failed'));
-    }, task.everyMs);
+    };
+    run();
+    const timer = setInterval(run, task.everyMs);
     timers.push(timer);
   }
   if (tasks.length > 0) logger.info({ count: tasks.length }, 'scheduler started');

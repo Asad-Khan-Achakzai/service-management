@@ -68,25 +68,17 @@ export function tenantPlugin(schema: Schema): void {
     }
   });
 
-  schema.pre('save', function (this: any) {
+  // Inject before validation: `pre('save')` runs too late (validate runs first),
+  // which is why Model.create / doc.save would fail with "companyId is required".
+  schema.pre('validate', function (this: any) {
     if (!this.isNew) return;
-    const ctx = requireTenantContext();
-    if (this.companyId == null) {
-      this.companyId = ctx.companyId;
-    } else if (String(this.companyId) !== String(ctx.companyId)) {
-      throw new AppError('TENANT_CONTEXT_MISSING', 'companyId does not match the active tenant context');
-    }
+    applyTenantCompanyId(this);
   });
 
   schema.pre('insertMany', function (next: (err?: any) => void, docs: any) {
     try {
-      const ctx = requireTenantContext();
       for (const doc of docs as any[]) {
-        if (doc.companyId == null) {
-          doc.companyId = ctx.companyId;
-        } else if (String(doc.companyId) !== String(ctx.companyId)) {
-          throw new AppError('TENANT_CONTEXT_MISSING', 'companyId does not match the active tenant context');
-        }
+        applyTenantCompanyId(doc);
       }
       next();
     } catch (err) {
@@ -95,21 +87,42 @@ export function tenantPlugin(schema: Schema): void {
   });
 }
 
+function applyTenantCompanyId(doc: { companyId?: unknown }): void {
+  const ctx = requireTenantContext();
+  if (doc.companyId == null) {
+    doc.companyId = ctx.companyId;
+  } else if (String(doc.companyId) !== String(ctx.companyId)) {
+    throw new AppError('TENANT_CONTEXT_MISSING', 'companyId does not match the active tenant context');
+  }
+}
+
 /**
  * Define a tenant-scoped model (plugin applied). Guards against model recompilation,
  * which matters when the test runner loads modules more than once.
+ *
+ * Important: do NOT call `mongoose.model<T>(...)`. Recent mongoose 8.x typings make
+ * that generic path OOM the TypeScript compiler (github.com/Automattic/mongoose/issues/15681).
+ * Cast the untyped `model()` result instead.
  */
 export function tenantModel<T>(name: string, schema: Schema): Model<T> {
-  const applied = (schema.plugins as Array<{ fn?: unknown }>).some(p => p.fn === tenantPlugin);
+  // `schema.plugins` exists at runtime but is not on the public Schema typings.
+  const registered = (schema as any).plugins as Array<{ fn?: unknown }> | undefined;
+  const applied = Array.isArray(registered) && registered.some(p => p.fn === tenantPlugin);
   if (!applied) {
     schema.plugin(tenantPlugin);
   }
-  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
+  if (mongoose.models[name]) {
+    return mongoose.models[name] as Model<T>;
+  }
+  return mongoose.model(name, schema) as Model<T>;
 }
 
 /** Define a global (non-tenant) model, e.g. platform collections and infrastructure. */
 export function globalModel<T>(name: string, schema: Schema): Model<T> {
-  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
+  if (mongoose.models[name]) {
+    return mongoose.models[name] as Model<T>;
+  }
+  return mongoose.model(name, schema) as Model<T>;
 }
 
 /** Verify a value belongs to the active tenant; used where a cross-tenant id is suspected. */

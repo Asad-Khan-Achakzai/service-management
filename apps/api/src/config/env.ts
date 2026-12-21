@@ -1,3 +1,7 @@
+import { loadEnvFile } from './load-env';
+
+loadEnvFile();
+
 /** Application configuration, read from the environment once at process start. */
 
 function str(name: string, fallback?: string): string {

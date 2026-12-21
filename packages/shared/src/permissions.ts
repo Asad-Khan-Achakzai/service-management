@@ -117,7 +117,8 @@ export function isDelegablePermission(key: string): boolean {
 }
 
 export function isSensitivePermission(key: string): boolean {
-  return PERMISSIONS[key as PermissionKey]?.sensitive === true;
+  if (!isKnownPermission(key)) return false;
+  return permissionMeta(key).sensitive === true;
 }
 
 export function isKnownPermission(key: string): key is PermissionKey {

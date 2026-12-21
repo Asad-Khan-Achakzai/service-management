@@ -12,6 +12,5 @@ coverage
 .env.local
 .env.*.local
 
-# runtime data
-data/uploads
-apps/api/data
+docs/TEST_CREDENTIALS.local.md
+docs/acceptance-evidence.json

@@ -1,0 +1,22 @@
+export function assignmentCopy(result, driverName) {
+  if (result === 'offer_sent') return `Service created. Offer sent to ${driverName || 'the driver'}. Waiting for acceptance.`;
+  if (result === 'queued') return 'Service created and awaiting assignment.';
+  if (result === 'draft') return 'Draft saved.';
+  if (result === 'driver_unavailable') return 'Service created, but the selected driver is no longer available. The job is waiting in Dispatch.';
+  return 'Result not confirmed. Checking the server.';
+}
+
+export function assignmentStateCopy(status, assignmentState) {
+  if (status === 'assigned' || assignmentState === 'offered') return 'Waiting for driver acceptance';
+  if (assignmentState === 'rejected') return 'Offer rejected. Job is awaiting assignment';
+  if (assignmentState === 'expired') return 'Offer expired. Job is awaiting assignment';
+  if (status === 'pending_assignment') return 'Awaiting assignment';
+  if (status === 'accepted') return 'Driver accepted';
+  return String(status || '').replaceAll('_', ' ');
+}
+
+export function landingSurface(surfaces, landing) {
+  if (landing === 'operations' || (surfaces || []).includes('operations')) return 'operations';
+  if (landing === 'driver' || (surfaces || []).includes('driver')) return 'driver';
+  return 'none';
+}

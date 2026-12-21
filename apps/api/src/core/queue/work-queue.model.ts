@@ -14,6 +14,8 @@ export interface JobDoc {
   lockedUntil: Date | null;
   dedupKey: string | null;
   lastError: string | null;
+  lastAttemptedAt: Date | null;
+  result: unknown;
   finishedAt: Date | null;
   createdAt: Date;
 }
@@ -29,8 +31,10 @@ const jobSchema = new Schema<JobDoc>(
     maxAttempts: { type: Number, required: true, default: 5 },
     lockedBy: { type: String, default: null },
     lockedUntil: { type: Date, default: null },
-    dedupKey: { type: String, default: null },
+    dedupKey: { type: String },
     lastError: { type: String, default: null },
+    lastAttemptedAt: { type: Date, default: null },
+    result: { type: Schema.Types.Mixed, default: null },
     finishedAt: { type: Date, default: null },
     createdAt: { type: Date, required: true, default: () => new Date() }
   },

@@ -8,7 +8,9 @@ mongoose.set('strictQuery', true);
 export async function connectMongo(): Promise<typeof mongoose> {
   await mongoose.connect(config.mongoUri, {
     dbName: config.mongoDb,
-    serverSelectionTimeoutMS: 10000
+    serverSelectionTimeoutMS: 10000,
+    // Index changes are owned by the controlled identity migration, not API startup.
+    autoIndex: false
   });
   logger.info({ db: config.mongoDb }, 'mongo connected');
   return mongoose;

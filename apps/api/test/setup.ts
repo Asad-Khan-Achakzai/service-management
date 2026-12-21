@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { resetRateLimits } from '../src/core/auth/http';
 
 let replset: MongoMemoryReplSet;
 
@@ -11,6 +12,7 @@ beforeAll(async () => {
 }, 120000);
 
 afterEach(async () => {
+  resetRateLimits();
   const db = mongoose.connection.db;
   if (!db) return;
   const collections = await db.collections();

@@ -39,14 +39,18 @@ export async function runIdempotent<T>(
 
   const existing = await IdempotencyKey.findOne(filter).lean();
   if (existing) {
-    if (existing.requestHash !== requestHash) {
-      throw new AppError('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used with a different request');
-    }
-    return { replayed: true, statusCode: existing.statusCode, body: existing.response as T };
+    return replayOrReject(existing, requestHash);
   }
 
   try {
     return await withTransaction(async session => {
+      // Re-check inside the txn: covers races and driver retries of withTransaction
+      // where a prior attempt may already have written the key.
+      const inside = await IdempotencyKey.findOne(filter).session(session).lean();
+      if (inside) {
+        return replayOrReject(inside, requestHash);
+      }
+
       const { statusCode, body } = await produce(session);
       await IdempotencyKey.create(
         [
@@ -67,12 +71,19 @@ export async function runIdempotent<T>(
     if (isDuplicateKeyError(err)) {
       const stored = await IdempotencyKey.findOne(filter).lean();
       if (stored) {
-        if (stored.requestHash !== requestHash) {
-          throw new AppError('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used with a different request');
-        }
-        return { replayed: true, statusCode: stored.statusCode, body: stored.response as T };
+        return replayOrReject(stored, requestHash);
       }
     }
     throw err;
   }
+}
+
+function replayOrReject<T>(
+  stored: { requestHash: string; statusCode: number; response: unknown },
+  requestHash: string
+): IdempotentResult<T> {
+  if (stored.requestHash !== requestHash) {
+    throw new AppError('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used with a different request');
+  }
+  return { replayed: true, statusCode: stored.statusCode, body: stored.response as T };
 }

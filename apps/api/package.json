@@ -10,15 +10,18 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint \"src/**/*.ts\" --max-warnings 0",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "acceptance": "tsx scripts/acceptance-setup.ts",
+    "migrate:identity": "tsx scripts/migrate-email-identity.ts"
   },
   "dependencies": {
     "@vsp/shared": "workspace:*",
+    "argon2": "^0.41.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "helmet": "^8.0.0",
-    "mongoose": "^8.9.5",
+    "mongoose": "8.18.3",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
     "uuid": "^11.0.3",

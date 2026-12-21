@@ -16,7 +16,9 @@ export interface TenantContext {
   ip?: string;
 }
 
-const storage = new AsyncLocalStorage<TenantContext>();
+const globalStore = globalThis as { __vspTenantStorage?: AsyncLocalStorage<TenantContext> };
+const storage = globalStore.__vspTenantStorage ?? new AsyncLocalStorage<TenantContext>();
+globalStore.__vspTenantStorage = storage;
 
 /** Run `fn` with a company-scoped context. Tenant models read `companyId` from here. */
 export function runWithTenant<T>(ctx: TenantContext, fn: () => T): T {

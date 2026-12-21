@@ -19,7 +19,10 @@ export interface EnqueueInput {
  * job is inserted in the same commit (plan section 16). A duplicate `dedupKey` is a
  * no-op, which is how scheduler ticks avoid enqueuing the same run twice.
  */
+const indexesReady = Job.init();
+
 export async function enqueueJob(input: EnqueueInput, session?: ClientSession): Promise<void> {
+  await indexesReady;
   const doc: Partial<JobDoc> = {
     type: input.type,
     companyId: (input.companyId as Types.ObjectId) ?? null,
@@ -30,11 +33,13 @@ export async function enqueueJob(input: EnqueueInput, session?: ClientSession): 
     maxAttempts: input.maxAttempts ?? 5,
     lockedBy: null,
     lockedUntil: null,
-    dedupKey: input.dedupKey ?? null,
     lastError: null,
+    lastAttemptedAt: null,
+    result: null,
     finishedAt: null,
     createdAt: new Date()
   };
+  if (input.dedupKey) doc.dedupKey = input.dedupKey;
   try {
     await Job.create([doc] as any, session ? { session } : undefined);
   } catch (err) {
@@ -62,7 +67,7 @@ export async function claimJob(leaseMs = config.queueLeaseMs): Promise<(JobDoc &
       ]
     },
     {
-      $set: { status: 'running', lockedBy: CLAIMER_ID, lockedUntil },
+      $set: { status: 'running', lockedBy: CLAIMER_ID, lockedUntil, lastAttemptedAt: now },
       $inc: { attempts: 1 }
     },
     { sort: { runAt: 1, _id: 1 }, new: true }

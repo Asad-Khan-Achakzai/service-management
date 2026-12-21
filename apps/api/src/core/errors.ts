@@ -46,9 +46,12 @@ export class AppError extends Error {
 
 /** Recognise a MongoDB duplicate-key error (code 11000) across driver/mongoose shapes. */
 export function isDuplicateKeyError(err: unknown): boolean {
-  const e = err as { code?: number; cause?: { code?: number }; name?: string } | null;
-  if (!e) return false;
-  if (e.code === 11000) return true;
-  if (e.cause && e.cause.code === 11000) return true;
+  let current: unknown = err;
+  for (let depth = 0; current && depth < 5; depth++) {
+    const e = current as { code?: number | string; cause?: unknown; message?: string };
+    if (e.code === 11000 || e.code === '11000') return true;
+    if (typeof e.message === 'string' && e.message.includes('E11000')) return true;
+    current = e.cause;
+  }
   return false;
 }

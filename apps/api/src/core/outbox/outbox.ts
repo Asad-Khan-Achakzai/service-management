@@ -29,5 +29,5 @@ export async function writeOutbox(session: ClientSession, events: OutboxInput[])
     dispatchedAt: null,
     createdAt: new Date()
   }));
-  await OutboxEvent.create(docs as any, { session });
+  await OutboxEvent.create(docs as any, { session, ordered: true });
 }

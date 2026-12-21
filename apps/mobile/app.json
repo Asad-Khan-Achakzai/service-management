@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "VSP",
+    "slug": "vsp-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "vsp",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.vsp.mobile" },
+    "android": { "package": "com.vsp.mobile" },
+    "plugins": ["expo-secure-store", "expo-location"]
+  }
+}
