@@ -327,8 +327,8 @@ function DispatchScreen({ offline, onOpen }: { offline: boolean; onOpen: (id: st
   useEffect(() => { apiList<ServiceJob>('/services?status=pending_assignment&limit=20').then(result => setRows(result.items)).catch(() => undefined); }, []);
   async function open(row: ServiceJob) {
     setSelected(row);
-    const result = await api<{ id: string; name?: string; eligible?: boolean; excludedReason?: string }[]>(`/services/${row.id}/recommendations`);
-    setRecs(result.data);
+    const result = await api<{ candidates: { id: string; name?: string; eligible?: boolean; excludedReason?: string }[] }>(`/services/${row.id}/recommendations`);
+    setRecs(result.data.candidates || []);
   }
   async function assign(driverId: string) {
     if (!selected) return;

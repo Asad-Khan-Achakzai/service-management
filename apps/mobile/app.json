@@ -6,8 +6,36 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "vsp",
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.vsp.mobile" },
-    "android": { "package": "com.vsp.mobile" },
-    "plugins": ["expo-secure-store", "expo-location"]
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vsp.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "VSP uses the camera for attendance selfies and required service photos.",
+        "NSLocationWhenInUseUsageDescription": "VSP uses location for attendance, dispatch, and job navigation.",
+        "NSPhotoLibraryUsageDescription": "VSP uses photos when a camera capture is unavailable."
+      }
+    },
+    "android": {
+      "package": "com.vsp.mobile",
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": ["CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "VSP uses location for attendance, dispatch, and job navigation."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "VSP uses photos when a camera capture is unavailable.",
+          "cameraPermission": "VSP uses the camera for attendance selfies and required service photos."
+        }
+      ]
+    ]
   }
 }
