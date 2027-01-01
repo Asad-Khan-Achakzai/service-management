@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "601506854391",
+    "project_id": "vsp-production-bf299",
+    "storage_bucket": "vsp-production-bf299.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:601506854391:android:2ff2bd71c17f85ac5f2af2",
+        "android_client_info": {
+          "package_name": "com.vsp.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCH6mUOfvp3sxf86cNUt5_X7Ygq2olwgD8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -16,6 +16,8 @@ android {
 
 dependencies {
   // Expo publishes notifications as an AAR, so it is not a Gradle project.
-  compileOnly "host.exp.exponent:expo.modules.notifications:0.32.17"
+  // implementation keeps Expo's Firebase delegate and its Service superclass
+  // visible to the release lint classpath.
+  implementation "host.exp.exponent:expo.modules.notifications:0.32.17"
   implementation 'com.google.firebase:firebase-messaging:24.0.1'
 }

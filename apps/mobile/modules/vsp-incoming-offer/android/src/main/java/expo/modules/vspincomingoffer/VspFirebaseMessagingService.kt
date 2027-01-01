@@ -1,17 +1,29 @@
 package expo.modules.vspincomingoffer
 
+import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import expo.modules.notifications.service.ExpoFirebaseMessagingService
+import expo.modules.notifications.service.delegates.FirebaseMessagingDelegate
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-class VspFirebaseMessagingService : ExpoFirebaseMessagingService() {
+/**
+ * Replaces Expo's messaging service so incoming-offer payloads can ring while the
+ * app is backgrounded or killed. Non-offer messages, token refresh, and deleted
+ * messages stay on Expo's Firebase delegate.
+ *
+ * This extends [FirebaseMessagingService] directly. Extending Expo's Kotlin
+ * service from this local module left release lint unable to see the chain up
+ * to [android.app.Service].
+ */
+class VspFirebaseMessagingService : FirebaseMessagingService() {
+  private val firebaseMessagingDelegate by lazy { FirebaseMessagingDelegate(this) }
+
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     val offer = readOffer(remoteMessage)
     if (offer == null) {
-      super.onMessageReceived(remoteMessage)
+      firebaseMessagingDelegate.onMessageReceived(remoteMessage)
       return
     }
     if (!OfferStore.rememberSeq(this, offer.assignmentId, offer.seq) || OfferStore.isClosed(this, offer.assignmentId)) return
@@ -21,11 +33,19 @@ class VspFirebaseMessagingService : ExpoFirebaseMessagingService() {
       return
     }
     if (offer.action != "ring") {
-      super.onMessageReceived(remoteMessage)
+      firebaseMessagingDelegate.onMessageReceived(remoteMessage)
       return
     }
     IncomingOfferAlerts.show(this, offer)
     report(offer, shown = true)
+  }
+
+  override fun onNewToken(token: String) {
+    firebaseMessagingDelegate.onNewToken(token)
+  }
+
+  override fun onDeletedMessages() {
+    firebaseMessagingDelegate.onDeletedMessages()
   }
 
   private fun report(offer: OfferPayload, shown: Boolean) {

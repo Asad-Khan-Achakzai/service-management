@@ -2,15 +2,26 @@ const { withAndroidManifest, withDangerousMod, AndroidConfig } = require('expo/c
 const fs = require('fs');
 const path = require('path');
 
+const EXPO_MESSAGING_SERVICE = 'expo.modules.notifications.service.ExpoFirebaseMessagingService';
+const VSP_MESSAGING_SERVICE = 'expo.modules.vspincomingoffer.VspFirebaseMessagingService';
+
 function withVspIncomingOffer(config) {
   config = withAndroidManifest(config, cfg => {
     const manifest = cfg.modResults;
+    if (!manifest.manifest.$['xmlns:tools']) {
+      manifest.manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+    }
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     app.service = app.service || [];
-    app.service = app.service.filter(service => service.$['android:name'] !== 'expo.modules.notifications.service.ExpoFirebaseMessagingService');
-    if (!app.service.some(service => service.$['android:name'] === 'expo.modules.vspincomingoffer.VspFirebaseMessagingService')) {
+    // Library manifests merge after this file, so filtering the app manifest
+    // does not remove Expo's service. tools:node="remove" does.
+    app.service = app.service.filter(service => service.$['android:name'] !== EXPO_MESSAGING_SERVICE);
+    app.service.push({
+      $: { 'android:name': EXPO_MESSAGING_SERVICE, 'tools:node': 'remove' }
+    });
+    if (!app.service.some(service => service.$['android:name'] === VSP_MESSAGING_SERVICE)) {
       app.service.push({
-        $: { 'android:name': 'expo.modules.vspincomingoffer.VspFirebaseMessagingService', 'android:exported': 'false' },
+        $: { 'android:name': VSP_MESSAGING_SERVICE, 'android:exported': 'false' },
         'intent-filter': [{ $: { 'android:priority': '1' }, action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }]
       });
     }
