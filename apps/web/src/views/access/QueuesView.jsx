@@ -101,69 +101,6 @@ export function ApprovalsView() {
   )
 }
 
-export function NotificationsView() {
-  const queryClient = useQueryClient()
-  const [searchInput, setSearchInput] = useState('')
-  const search = useDebouncedValue(searchInput)
-  const [viewItem, setViewItem] = useState(null)
-  const notes = useQuery({ queryKey: ['notifications'], queryFn: () => api.get('/notifications') })
-
-  const read = useMutation({
-    mutationFn: id => api.post(`/notifications/${id}/read`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] })
-  })
-
-  const matcher = useCallback((row, q) => textMatch(row, q, ['title', 'body']), [])
-  const table = useClientTable(notes.data?.data, search, matcher)
-
-  return (
-    <>
-      <ListCard
-        title='Notifications'
-        search={searchInput}
-        onSearch={setSearchInput}
-        searchPlaceholder='Search notifications'
-        error={notes.error || read.error}
-        count={table.filtered.length}
-        page={table.page}
-        rowsPerPage={table.rowsPerPage}
-        onPageChange={table.setPage}
-        onRowsPerPageChange={table.setRowsPerPage}
-      >
-        <DataTable
-          loading={notes.isLoading}
-          empty='No notifications'
-          rows={table.pageRows}
-          columns={[
-            { key: 'title', label: 'Title', render: row => <Typography fontWeight={500} color='text.primary'>{row.title}</Typography> },
-            { key: 'body', label: 'Message' },
-            { key: 'state', label: 'Status', render: row => <StatusChip label={row.readAt ? 'Read' : 'Unread'} color={row.readAt ? 'success' : 'warning'} /> },
-            {
-              key: 'actions',
-              label: 'Actions',
-              render: row => (
-                <RowActions
-                  name={row.title}
-                  onView={() => setViewItem(row)}
-                  extra={!row.readAt ? <Button size='small' onClick={() => read.mutate(row.id)}>Mark read</Button> : null}
-                />
-              )
-            }
-          ]}
-        />
-      </ListCard>
-      <DetailsDialog open={Boolean(viewItem)} title='Notification Details' onClose={() => setViewItem(null)}>
-        {viewItem ? (
-          <>
-            <DetailItem label='Title' value={viewItem.title} size={{ xs: 12 }} />
-            <DetailItem label='Message' value={viewItem.body} size={{ xs: 12 }} />
-          </>
-        ) : null}
-      </DetailsDialog>
-    </>
-  )
-}
-
 export function SupportView() {
   const queryClient = useQueryClient()
   const [searchInput, setSearchInput] = useState('')

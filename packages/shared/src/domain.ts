@@ -178,7 +178,7 @@ export function partnerAmount(profitMinor: number, carriedLossMinor: number, bas
   }
   const base = Math.max(0, profit - carried);
   const amount = Math.floor((base * basisPoints) / 10000);
-  return { baseMinor: base, amountMinor: amount, carriedForwardMinor: 0 };
+  return { baseMinor: base, amountMinor: amount, carriedForwardMinor: Math.max(0, carried - profit) };
 }
 
 export function haversineKm(from: { lat: number; lng: number }, to: { lat: number; lng: number }): number {
@@ -196,6 +196,7 @@ export interface RankCandidate {
   hardOk: boolean;
   hardReason?: string;
   distanceKm: number;
+  distanceUnknown?: boolean;
   assignedToday: number;
   assignmentsInWindow: number;
   minutesSinceAssigned: number;
@@ -236,8 +237,12 @@ export function rankDrivers(candidates: readonly RankCandidate[], weights = DEFA
       };
     }
     const index = eligible.findIndex(item => item.id === candidate.id);
+    const knownDistance = eligible.filter(item => !item.distanceUnknown);
+    const distanceScore = candidate.distanceUnknown || knownDistance.length === 0
+      ? 0.5
+      : normalise(knownDistance.map(item => item.distanceKm), knownDistance.findIndex(item => item.id === candidate.id), false);
     const components = {
-      distance: normalise(eligible.map(item => item.distanceKm), index, false),
+      distance: distanceScore,
       today: normalise(eligible.map(item => item.assignedToday), index, false),
       fairness: normalise(eligible.map(item => item.assignmentsInWindow), index, false),
       idle: normalise(eligible.map(item => item.minutesSinceAssigned), index, true),
@@ -249,14 +254,15 @@ export function rankDrivers(candidates: readonly RankCandidate[], weights = DEFA
       components.fairness * weights.fairness +
       components.idle * weights.idle +
       components.workload * weights.workload;
-    const closest = candidate.distanceKm <= Math.min(...eligible.map(item => item.distanceKm));
+    const closest = !candidate.distanceUnknown && knownDistance.length > 0 && candidate.distanceKm <= Math.min(...knownDistance.map(item => item.distanceKm));
+    const distanceCopy = candidate.distanceUnknown ? 'location unknown' : `${candidate.distanceKm.toFixed(1)} km away`;
     return {
       id: candidate.id,
       eligible: true,
       score,
       explanation: closest
         ? `Closest of ${eligible.length} available; ${candidate.assignedToday} services today`
-        : `${candidate.assignedToday} services today; ${candidate.distanceKm.toFixed(1)} km away`,
+        : `${candidate.assignedToday} services today; ${distanceCopy}`,
       components: {
         distance: { raw: candidate.distanceKm, normalised: components.distance, contribution: components.distance * weights.distance },
         today: { raw: candidate.assignedToday, normalised: components.today, contribution: components.today * weights.today },
@@ -266,7 +272,7 @@ export function rankDrivers(candidates: readonly RankCandidate[], weights = DEFA
       }
     };
   });
-  return scored.sort((a, b) => Number(b.eligible) - Number(a.eligible) || a.score - b.score);
+  return scored.sort((a, b) => Number(b.eligible) - Number(a.eligible) || a.score - b.score || a.id.localeCompare(b.id));
 }
 
 export interface PresenceFacts {
@@ -294,8 +300,20 @@ export function derivePresence(facts: PresenceFacts): (typeof OperationalStatus)
   return OperationalStatus.Available;
 }
 
-export function lateMinutes(shiftStartMinutes: number, arrived: Date, graceMinutes: number): number {
-  const arrivedMinutes = arrived.getHours() * 60 + arrived.getMinutes();
+export function minutesInTimeZone(arrived: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(arrived);
+  const hour = Number(parts.find(part => part.type === 'hour')?.value ?? 0);
+  const minute = Number(parts.find(part => part.type === 'minute')?.value ?? 0);
+  return hour * 60 + minute;
+}
+
+export function lateMinutes(shiftStartMinutes: number, arrived: Date, graceMinutes: number, timeZone?: string): number {
+  const arrivedMinutes = timeZone ? minutesInTimeZone(arrived, timeZone) : arrived.getHours() * 60 + arrived.getMinutes();
   return Math.max(0, arrivedMinutes - shiftStartMinutes - graceMinutes);
 }
 

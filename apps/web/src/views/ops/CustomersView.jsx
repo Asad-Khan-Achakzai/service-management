@@ -25,6 +25,7 @@ import tableStyles from '@core/styles/table.module.css'
 import { api } from '@/libs/apiClient'
 import { useSupportReadOnly } from '@/contexts/SessionContext'
 import { ErrorAlert } from '@views/access/AccessChrome'
+import { SearchField } from '@views/shared/ListChrome'
 
 const emptyForm = {
   name: '',
@@ -169,9 +170,9 @@ return api.post('/customers', body)
         }
       />
       <div className='flex flex-wrap items-center justify-between gap-4 pli-6 pbe-4'>
-        <CustomTextField
+        <SearchField
           value={searchInput}
-          onChange={event => setSearchInput(event.target.value)}
+          onChange={setSearchInput}
           placeholder='Search customers (name, phone, …)'
           className='is-full sm:is-auto sm:min-is-[280px]'
         />

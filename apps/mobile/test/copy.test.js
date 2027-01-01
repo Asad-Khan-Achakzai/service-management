@@ -16,3 +16,8 @@ test('dual users land on operations', () => {
 test('assigned status is waiting for acceptance', () => {
   assert.equal(assignmentStateCopy('assigned', 'offered'), 'Waiting for driver acceptance');
 });
+
+test('offline create copy does not claim the service exists', () => {
+  assert.match(assignmentCopy('queued_offline'), /not confirmed/);
+  assert.match(assignmentCopy('local_draft'), /this device/);
+});

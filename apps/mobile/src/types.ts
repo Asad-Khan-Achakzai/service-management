@@ -62,9 +62,11 @@ export type ServiceJob = {
   reference: string;
   status: string;
   version: number;
-  type?: ServiceTypeSnapshot;
+  title?: string | null;
+  type?: ServiceTypeSnapshot | null;
   pricing?: Pricing;
   customer?: CustomerSnapshot;
+  contactPhone?: Phone | null;
   location?: Place;
   destination?: Place;
   paymentStatus?: string;
@@ -73,10 +75,15 @@ export type ServiceJob = {
   currentDriverId?: string | null;
   currentAssignmentId?: string | null;
   notes?: string | null;
+  notesFormat?: 'plain' | 'html' | null;
+  notesPlain?: string | null;
+  intakeAttachmentIds?: string[];
+  intakeAttachments?: { id: string; mime?: string; size?: number; kind?: string | null; originalName?: string | null }[];
+  completionAttachments?: { id: string; mime?: string; size?: number; kind?: string | null; originalName?: string | null }[];
   vehicle?: Vehicle;
   driver?: { id: string; name?: string | null } | null;
   assignments?: Assignment[];
-  events?: { type: string; fromStatus?: string | null; toStatus?: string | null; at?: string }[];
+  events?: { type: string; fromStatus?: string | null; toStatus?: string | null; at?: string; actorId?: string | null; clientEventId?: string | null; links?: string[] | null }[];
   payments?: PaymentRow[];
   photoAttachmentIds?: string[];
 };
@@ -94,8 +101,9 @@ export type Policies = {
 };
 
 export type Workspace = {
-  user: { id?: string; name: string; email: string | null };
+  user: { id?: string; name: string; email: string | null; companyId?: string | null };
   company?: {
+    id?: string | null;
     currency?: string | null;
     timezone?: string | null;
     settings?: { locale?: string | null } | null;
@@ -104,7 +112,12 @@ export type Workspace = {
   permissions: string[];
   surfaces: string[];
   landing: string;
+  roleName?: string | null;
+  isOwnerRole?: boolean;
   hasDriverProfile: boolean;
+  driverProfileId?: string | null;
+  employeeId?: string | null;
+  photoAttachmentId?: string | null;
   checkedIn: boolean;
   capabilities: {
     createService?: boolean;
@@ -126,9 +139,12 @@ export type ListMeta = { nextCursor?: string | null; hasMore?: boolean; limit?: 
 export type NotificationRow = {
   id: string;
   type: string;
+  category?: string;
+  priority?: string;
   title: string;
   body: string;
   link?: string | null;
+  destination?: { kind: string; id?: string | null } | null;
   readAt?: string | null;
   createdAt?: string;
 };
@@ -136,9 +152,15 @@ export type NotificationRow = {
 export type Candidate = {
   id: string;
   name?: string;
+  photoAttachmentId?: string | null;
   eligible?: boolean;
   excludedReason?: string;
   explanation?: string;
   liveServiceCount?: number;
   checkedIn?: boolean;
+  distanceKm?: number | null;
+  distanceUnknown?: boolean;
+  assignedToday?: number;
+  assignmentsInWindow?: number;
+  locationFresh?: boolean;
 };

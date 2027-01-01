@@ -20,6 +20,7 @@ import { getMode, getSystemMode } from '@core/utils/serverHelpers'
 import { requireSession } from '@/libs/requireSession'
 import { SessionProvider } from '@/contexts/SessionContext'
 import ReactQueryProvider from '@/providers/ReactQueryProvider'
+import { RealtimeProvider } from '@/providers/RealtimeProvider'
 import SupportBanner from '@components/layout/shared/SupportBanner'
 
 const Layout = async props => {
@@ -36,6 +37,7 @@ const Layout = async props => {
     <Providers direction={direction}>
       <ReactQueryProvider>
         <SessionProvider value={session}>
+          <RealtimeProvider>
           <SupportBanner />
           <LayoutWrapper
         systemMode={systemMode}
@@ -55,6 +57,7 @@ const Layout = async props => {
           <i className='tabler-arrow-up' />
         </Button>
       </ScrollToTop>
+          </RealtimeProvider>
         </SessionProvider>
       </ReactQueryProvider>
     </Providers>

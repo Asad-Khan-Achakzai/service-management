@@ -28,6 +28,16 @@ describe('service and money rules', () => {
     ]);
     expect(ranked[0]?.id).toBe('near');
     expect(ranked.find(row => row.id === 'off')?.eligible).toBe(false);
+    const unknown = rankDrivers([
+      { id: 'fresh', hardOk: true, distanceKm: 8, assignedToday: 1, assignmentsInWindow: 1, minutesSinceAssigned: 10, liveServices: 0 },
+      { id: 'stale', hardOk: true, distanceKm: 0, distanceUnknown: true, assignedToday: 0, assignmentsInWindow: 0, minutesSinceAssigned: 10, liveServices: 0 }
+    ]);
+    expect(unknown.find(row => row.id === 'stale')?.explanation).toMatch(/location unknown/);
+    const tied = rankDrivers([
+      { id: 'b', hardOk: true, distanceKm: 2, assignedToday: 0, assignmentsInWindow: 0, minutesSinceAssigned: 10, liveServices: 0 },
+      { id: 'a', hardOk: true, distanceKm: 2, assignedToday: 0, assignmentsInWindow: 0, minutesSinceAssigned: 10, liveServices: 0 }
+    ]);
+    expect(tied[0]?.id).toBe('a');
     expect(isBalanced([
       { direction: 'debit', amountMinor: 100 },
       { direction: 'credit', amountMinor: 100 }

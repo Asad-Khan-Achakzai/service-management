@@ -10,6 +10,7 @@ import Typography from '@mui/material/Typography'
 
 import Link from '@components/Link'
 import Logo from '@components/layout/shared/Logo'
+import PasswordField from '@components/PasswordField'
 import CustomTextField from '@core/components/mui/TextField'
 import { api } from '@/libs/apiClient'
 
@@ -93,7 +94,7 @@ export function ResetPasswordView() {
         }}
       >
         {error ? <Alert severity='error'>{error}</Alert> : null}
-        <CustomTextField label='New password' type='password' value={password} onChange={event => setPassword(event.target.value)} />
+        <PasswordField label='New password' value={password} onChange={event => setPassword(event.target.value)} />
         <Button type='submit' variant='contained'>
           Reset password
         </Button>
@@ -160,7 +161,7 @@ export function AcceptInvitationView() {
       >
         {error ? <Alert severity='error'>{error}</Alert> : null}
         <CustomTextField label='Your name' value={name} onChange={event => setName(event.target.value)} />
-        <CustomTextField label='Password' type='password' value={password} onChange={event => setPassword(event.target.value)} />
+        <PasswordField label='Password' value={password} onChange={event => setPassword(event.target.value)} />
         <Button type='submit' variant='contained'>
           Activate account
         </Button>

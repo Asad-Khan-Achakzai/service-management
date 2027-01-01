@@ -22,7 +22,7 @@ function readToken(req: Request): { token: string; kind: 'browser' | 'access' } 
   return null;
 }
 
-async function loadPrincipal(req: Request): Promise<Principal> {
+export async function loadPrincipal(req: Request): Promise<Principal> {
   const presented = readToken(req);
   if (!presented) throw AppError.unauthenticated();
 

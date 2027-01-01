@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.vspincomingoffer'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.vspincomingoffer"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Expo publishes notifications as an AAR, so it is not a Gradle project.
+  compileOnly "host.exp.exponent:expo.modules.notifications:0.32.17"
+  implementation 'com.google.firebase:firebase-messaging:24.0.1'
+}

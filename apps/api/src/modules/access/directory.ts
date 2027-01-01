@@ -10,8 +10,11 @@ import { hashPassword, hashSecret, newSecret } from './crypto';
 import { assertGrant, assertRoleKeysAllowed, type CeilingActor, type CeilingRole } from './grant-ceiling';
 import { ApprovalRequest, Company, Invitation, Role, Session, User, type RoleDoc, type UserDoc } from './models';
 import { notifyOwners, queueEmail } from './notifications';
+import { notifyAccountSecurity } from '../notifications/business-events';
+import { publishNotification } from '../notifications/publish';
 import { normalizePhone } from './phone';
 import { publicUser } from './auth.service';
+import { Employee } from '../ops/models';
 import { MANAGER_RANK } from './role-templates';
 import {
   assertEmailAvailable,
@@ -135,6 +138,7 @@ export interface AccountInput {
   phone?: string;
   roleId: string;
   password?: string;
+  passwordHash?: string | null;
 }
 
 export interface AccountResult {
@@ -194,7 +198,10 @@ export async function createAccount(actor: CeilingActor, input: AccountInput): P
             type: 'approval.requested',
             title: 'Manager account awaiting approval',
             body: `${input.name} was submitted for the ${role.name} role.`,
-            link: '/admin/approvals'
+            dedupKey: `approval:${String(approval._id)}:requested`,
+            actorId: actor.userId,
+            subjectKey: `approval:${String(approval._id)}`,
+            destination: { kind: 'admin_approvals' }
           });
           return { user: null, approval: { id: String(approval._id), status: approval.status } };
         });
@@ -202,6 +209,28 @@ export async function createAccount(actor: CeilingActor, input: AccountInput): P
     }
 
     return withTransaction(session => provision(actor, input, role, session));
+  });
+}
+
+/** Create a company account inside an existing transaction. Used by driver creation. */
+export async function provisionAccountInSession(
+  actor: CeilingActor,
+  input: AccountInput,
+  session: ClientSession
+): Promise<AccountResult> {
+  return guard(actor, async () => {
+    assertIdentityWritesOpen();
+    const role = await loadRole(input.roleId);
+    const ceiling = asCeiling(role);
+    assertGrant(actor, ceiling, 'create-account');
+    if (input.email) {
+      const identity = identityEmail(input.email);
+      if (identity) await assertEmailAvailable(identity.emailNormalized);
+    }
+    if (!actor.isOwner && role.rank < actor.rank && !actor.permissions.has('users.invite')) {
+      throw AppError.forbidden();
+    }
+    return provision(actor, input, role, session);
   });
 }
 
@@ -223,8 +252,8 @@ async function provision(
     assertPasswordPolicy(input.password, email ?? phoneNormalized ?? undefined);
   }
 
-  const token = input.password ? null : newSecret();
-  const passwordHash = input.password ? await hashPassword(input.password) : null;
+  const token = input.password || input.passwordHash ? null : newSecret();
+  const passwordHash = input.passwordHash ?? (input.password ? await hashPassword(input.password) : null);
   const status = passwordHash ? UserStatus.Active : UserStatus.Invited;
 
   try {
@@ -286,7 +315,9 @@ async function provision(
           type: 'access.manager_created',
           title: 'Manager-rank account created',
           body: `${user.name} was added to the ${role.name} role.`,
-          link: '/admin/users'
+          dedupKey: `user:${String(user._id)}:manager_created`,
+          actorId: actor.userId,
+          destination: { kind: 'admin_users' }
         });
       }
       return {
@@ -296,7 +327,12 @@ async function provision(
       };
   } catch (err) {
     if (isDuplicateKeyError(err) || (err instanceof AppError && err.code === 'DUPLICATE')) {
-      throw new AppError('DUPLICATE', 'A user with this email or phone already exists');
+      const message = err instanceof AppError && err.message.includes('email') && !err.message.includes('phone')
+        ? 'A user with this email already exists'
+        : err instanceof AppError && err.message.includes('phone') && !err.message.includes('email')
+          ? 'A user with this phone already exists'
+          : 'A user with this email or phone already exists';
+      throw new AppError('DUPLICATE', message);
     }
     throw err;
   }
@@ -316,11 +352,24 @@ export async function listUsers(query: { page: number; limit: number; q?: string
       .limit(query.limit),
     User.countDocuments(filter)
   ]);
-  return { rows: rows.map(row => publicUser(row)), total };
+  return { rows: await withEmployeePhotos(rows.map(row => publicUser(row)), rows), total };
+}
+
+async function withEmployeePhotos(users: PublicUser[], source: Array<{ employeeId?: unknown }>): Promise<PublicUser[]> {
+  const employeeIds = source.map(row => row.employeeId).filter(Boolean);
+  const employees = employeeIds.length ? await Employee.find({ _id: { $in: employeeIds } }).select('photoAttachmentId') : [];
+  const photos = new Map(employees.map(employee => [String(employee._id), employee.photoAttachmentId ? String(employee.photoAttachmentId) : null]));
+  return users.map((user, index) => {
+    const employeeId = source[index]?.employeeId ? String(source[index].employeeId) : null;
+    return { ...user, employeeId, photoAttachmentId: employeeId ? photos.get(employeeId) ?? null : null };
+  });
 }
 
 export async function getUser(id: string): Promise<PublicUser> {
-  return publicUser(await loadCompanyUser(id));
+  const user = await loadCompanyUser(id);
+  const enriched = await withEmployeePhotos([publicUser(user)], [user]);
+  if (!enriched[0]) throw AppError.notFound();
+  return enriched[0];
 }
 
 export async function updateUser(actor: CeilingActor, id: string, patch: { name?: string; email?: string; phone?: string | null }): Promise<PublicUser> {
@@ -333,20 +382,40 @@ export async function updateUser(actor: CeilingActor, id: string, patch: { name?
       const role = user.roleId ? await loadRole(String(user.roleId)) : null;
       if (role) assertGrant(actor, asCeiling(role), 'manage-account', String(user._id));
     }
-    if (patch.phone !== undefined) {
-      user.phone = patch.phone || null;
-      user.phoneNormalized = patch.phone ? normalizePhone(patch.phone) : null;
+    const nextPhone = patch.phone !== undefined ? (patch.phone || null) : user.phone ?? null;
+    const nextPhoneNormalized = nextPhone ? normalizePhone(nextPhone) : null;
+    if (patch.phone !== undefined || patch.name) {
+      const { assertDriverPhoneAvailable } = await import('../ops/driver-identity');
+      if (patch.phone !== undefined) {
+        await assertDriverPhoneAvailable(nextPhoneNormalized, {
+          userId: String(user._id),
+          employeeId: user.employeeId ? String(user.employeeId) : null
+        });
+      }
     }
-    if (patch.name) user.name = patch.name.trim();
     try {
-      await user.save();
+      await withTransaction(async session => {
+        if (patch.phone !== undefined) {
+          user.phone = nextPhone;
+          user.phoneNormalized = nextPhoneNormalized;
+        }
+        if (patch.name) user.name = patch.name.trim();
+        await user.save({ session });
+        if (user.employeeId && (patch.phone !== undefined || patch.name)) {
+          const employeeSet: Record<string, unknown> = {};
+          if (patch.phone !== undefined) {
+            employeeSet.phone = nextPhone;
+            employeeSet.phoneNormalized = nextPhoneNormalized;
+          }
+          if (patch.name) employeeSet.name = patch.name.trim();
+          await Employee.updateOne({ _id: user.employeeId }, { $set: employeeSet }, { session });
+        }
+        await writeAudit(session, { action: 'user.update', entityType: 'user', entityId: String(user._id), after: patch });
+      });
     } catch (err) {
       if (isDuplicateKeyError(err)) throw new AppError('DUPLICATE', 'A user with this phone already exists');
       throw err;
     }
-    await withTransaction(async session => {
-      await writeAudit(session, { action: 'user.update', entityType: 'user', entityId: String(user._id), after: patch });
-    });
     return publicUser(user);
   });
 }
@@ -367,6 +436,10 @@ export async function setUserStatus(actor: CeilingActor, id: string, status: str
       await user.save({ session });
       if (status !== UserStatus.Active) {
         await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } }, { session });
+        const { revokeRefreshTokens } = await import('./session-revoke');
+        await revokeRefreshTokens({ userId: user._id }, session);
+        const { withdrawOffersForEmployee } = await import('../ops/services');
+        await withdrawOffersForEmployee(session, user.employeeId);
       }
       await writeAudit(session, {
         action: 'user.status',
@@ -402,6 +475,13 @@ export async function setUserRole(actor: CeilingActor, id: string, roleId: strin
         before: { roleId: before },
         after: { roleId: String(next._id) }
       });
+      await notifyAccountSecurity(session, {
+        userId: String(user._id),
+        actorId: actor.userId,
+        title: 'Role changed',
+        body: `${user.name} is now in the ${next.name} role.`,
+        dedupKey: `user:${String(user._id)}:role:${String(next._id)}`
+      });
     });
     return publicUser(user);
   });
@@ -415,11 +495,20 @@ export async function setUserPassword(actor: CeilingActor, id: string, password:
     const { assertPasswordPolicy } = await import('./crypto');
     assertPasswordPolicy(password, user.email ?? undefined);
     user.passwordHash = await hashPassword(password);
-    await user.save();
-    await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
     await withTransaction(async session => {
+      await user.save({ session });
       await writeAudit(session, { action: 'user.password_reset', entityType: 'user', entityId: String(user._id) });
+      await notifyAccountSecurity(session, {
+        userId: String(user._id),
+        actorId: actor.userId,
+        title: 'Password changed',
+        body: `The password for ${user.name} was changed.`,
+        dedupKey: `user:${String(user._id)}:password:${Date.now()}`
+      });
     });
+    await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+    const { revokeRefreshTokens } = await import('./session-revoke');
+    await revokeRefreshTokens({ userId: user._id });
   });
 }
 
@@ -563,7 +652,9 @@ async function notifySensitive(session: ClientSession, before: string[], after: 
     type: 'access.sensitive_grant',
     title: 'Sensitive permissions granted',
     body: `${roleName} gained: ${added.join(', ')}`,
-    link: '/admin/roles'
+    dedupKey: `role:${new Types.ObjectId().toHexString()}:sensitive_grant`,
+    actorId: requireTenantContext().actor.id,
+    destination: { kind: 'admin_roles' }
   });
 }
 
@@ -624,6 +715,15 @@ export async function decideApproval(
     entityType: 'approval_request',
     entityId: String(updated._id),
     after: { decision, note: note ?? null }
+  });
+  await publishNotification(session, {
+    type: 'approval.decided',
+    dedupKey: `approval:${String(updated._id)}:decided`,
+    userIds: [String(updated.requestedBy)],
+    actorId: actor.userId,
+    title: decision === 'approved' ? 'Approval granted' : 'Approval rejected',
+    body: `Your request was ${decision}.`,
+    destination: { kind: 'inbox' }
   });
   return { id: String(updated._id), status: updated.status, account };
 }

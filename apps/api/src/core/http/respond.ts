@@ -5,6 +5,7 @@ export interface ListMeta {
   limit?: number;
   total?: number;
   nextCursor?: string | null;
+  hasMore?: boolean;
 }
 
 /** Standard success envelope: `{ data, meta }` (plan section 15). */

@@ -28,5 +28,10 @@ export const keys = {
   attendance: ['attendance'] as const,
   devices: ['devices'] as const,
   driverAccount: ['driverAccount'] as const,
-  recommendations: (id: string) => ['recommendations', id] as const
+  recommendations: (id: string) => ['recommendations', id] as const,
+  presence: ['presence'] as const,
+  expenses: ['expenses'] as const,
+  approvals: ['approvals'] as const,
+  trialBalance: ['trialBalance'] as const,
+  locations: (id: string) => ['locations', id] as const
 };

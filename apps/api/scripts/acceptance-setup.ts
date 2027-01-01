@@ -263,7 +263,7 @@ async function main(): Promise<void> {
       password: DRIVER_PASSWORD,
       licenceNumber: `DXB-${spec.phone.slice(-4)}`,
       capabilityTags: spec.tags
-    });
+    }, { 'Idempotency-Key': `driver-${spec.email}` });
     record(`Create driver ${spec.name}`, createdDriver.status === 201, `${createdDriver.status} ${JSON.stringify(createdDriver.error ?? '')}`);
     const client = await login('company', spec.email, DRIVER_PASSWORD, 'vsp-acceptance');
     drivers.push({ id: createdDriver.data.id, employeeId: createdDriver.data.employeeId, email: spec.email, client });
@@ -357,21 +357,29 @@ async function main(): Promise<void> {
   const duplicatePlate = await managerClients[0]!.call('POST', `/api/v1/customers/${customers[0]!.id}/vehicles`, { plate: 'D 10000', make: 'Toyota' });
   note('Duplicate plate rejected', duplicatePlate.status >= 400, `${duplicatePlate.status} ${duplicatePlate.error?.code}`);
 
-  const shift = await owner.call('POST', '/api/v1/shifts', { name: 'Day', startMinutes: 8 * 60, endMinutes: 17 * 60, graceMinutes: 10 });
+  const shift = await owner.call('POST', '/api/v1/shifts', { name: 'Day', startMinutes: 0, endMinutes: 23 * 60 + 59, graceMinutes: 10 });
   record('Create shift', shift.status === 201, `${shift.status}`);
-  const today = new Date().toISOString().slice(0, 10);
-  for (const driver of drivers) {
-    await owner.call('POST', '/api/v1/schedules', { employeeId: driver.employeeId, date: today, shiftId: shift.data.id });
-  }
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const assigned = await owner.call('POST', '/api/v1/shift-assignments', {
+    shiftId: shift.data.id,
+    employeeIds: drivers.map(driver => driver.employeeId),
+    workingDays: [0, 1, 2, 3, 4, 5, 6],
+    effectiveFrom: today
+  });
+  record('Assign standing shifts', assigned.status === 201, `${assigned.status} ${JSON.stringify(assigned.error ?? '')}`);
 
+  const selfiePng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   for (const driver of [rami, layla, omar]) {
-    const checked = await driver.client.call('POST', '/api/v1/driver/check-in', { lat: 25.2048, lng: 55.2708, accuracy: 12 });
+    const selfie = await driver.client.call('POST', '/api/v1/files', { mime: 'image/png', dataBase64: selfiePng, category: 'selfie' });
+    record(`Selfie ${driver.email}`, selfie.status === 201, `${selfie.status} ${JSON.stringify(selfie.error ?? '')}`);
+    const checked = await driver.client.call('POST', '/api/v1/driver/check-in', { lat: 25.2048, lng: 55.2708, accuracy: 12, selfieAttachmentId: selfie.data.id }, { 'Idempotency-Key': `checkin-${driver.email}` });
     record(`Check in ${driver.email}`, checked.status === 201, `${checked.status} ${JSON.stringify(checked.error ?? '')}`);
     await driver.client.call('POST', '/api/v1/driver/heartbeat', { lat: 25.2 + Math.random() / 100, lng: 55.27, accuracy: 15 });
   }
-  const secondCheck = await rami.client.call('POST', '/api/v1/driver/check-in', { lat: 25.2, lng: 55.27 });
+  const secondSelfie = await rami.client.call('POST', '/api/v1/files', { mime: 'image/png', dataBase64: selfiePng, category: 'selfie' });
+  const secondCheck = await rami.client.call('POST', '/api/v1/driver/check-in', { lat: 25.2, lng: 55.27, selfieAttachmentId: secondSelfie.data?.id }, { 'Idempotency-Key': 'checkin-rami-duplicate' });
   note('Duplicate check-in rejected', secondCheck.status >= 400, `${secondCheck.status} ${secondCheck.error?.code}`);
-  const bareCheckout = await sara.client.call('POST', '/api/v1/driver/check-out');
+  const bareCheckout = await sara.client.call('POST', '/api/v1/driver/check-out', {}, { 'Idempotency-Key': 'checkout-sara-bare' });
   note('Check-out without check-in rejected', bareCheckout.status >= 400, `${bareCheckout.status} ${bareCheckout.error?.code}`);
   const badPoint = await rami.client.call('POST', '/api/v1/driver/heartbeat', { lat: 999, lng: 55.27, accuracy: 5 });
   results.push({
@@ -413,7 +421,7 @@ async function main(): Promise<void> {
     const submitted = await managerClients[0]!.call('POST', `/api/v1/services/${serviceId}/submit`, { version });
     if (submitted.status !== 200) throw new Error(`submit ${submitted.status}`);
     version = submitted.data.version;
-    const assigned = await managerClients[0]!.call('POST', `/api/v1/services/${serviceId}/assign`, { driverId: driver.id, version });
+    const assigned = await managerClients[0]!.call('POST', `/api/v1/services/${serviceId}/assign`, { driverId: driver.id, version }, { 'Idempotency-Key': `assign-${serviceId}` });
     if (assigned.status !== 200) throw new Error(`assign ${assigned.status} ${JSON.stringify(assigned.error)}`);
     const accepted = await driver.client.call('POST', `/api/v1/driver/assignments/${assigned.data.id}/respond`, { decision: 'accepted' });
     if (accepted.status !== 200) throw new Error(`accept ${accepted.status} ${JSON.stringify(accepted.error)}`);
@@ -430,10 +438,10 @@ async function main(): Promise<void> {
       version,
       payments: amount > 0 ? [{ sourceKey: `cash-${serviceId}`, amountMinor: amount, method: 'cash', receiverType: 'driver' }] : [],
       tips: tip ? [{ sourceKey: `tip-${serviceId}`, amountMinor: 2000, custody: 'driver' }] : []
-    });
+    }, { 'Idempotency-Key': `complete-${serviceId}` });
     if (completed.status !== 200) throw new Error(`complete ${completed.status} ${JSON.stringify(completed.error)}`);
     version = await versionOf(serviceId);
-    const verified = await owner.call('POST', `/api/v1/services/${serviceId}/verify`, { version });
+    const verified = await owner.call('POST', `/api/v1/services/${serviceId}/verify`, { version }, { 'Idempotency-Key': `verify-${serviceId}` });
     if (verified.status !== 200) throw new Error(`verify ${verified.status} ${JSON.stringify(verified.error)}`);
   }
 
@@ -457,7 +465,7 @@ async function main(): Promise<void> {
   let busyVersion = await versionOf(busy.id);
   const busySubmit = await managerClients[0]!.call('POST', `/api/v1/services/${busy.id}/submit`, { version: busyVersion });
   busyVersion = busySubmit.data.version;
-  const busyAssign = await managerClients[0]!.call('POST', `/api/v1/services/${busy.id}/assign`, { driverId: omar.id, version: busyVersion });
+  const busyAssign = await managerClients[0]!.call('POST', `/api/v1/services/${busy.id}/assign`, { driverId: omar.id, version: busyVersion }, { 'Idempotency-Key': `assign-${busy.id}` });
   record('Assign Omar', busyAssign.status === 200, `${busyAssign.status}`);
   await omar.client.call('POST', `/api/v1/driver/assignments/${busyAssign.data.id}/respond`, { decision: 'accepted' });
   for (const to of ['en_route', 'arrived', 'in_progress']) {
@@ -469,20 +477,20 @@ async function main(): Promise<void> {
   const offered = await makeService('flat-tyre', 9, 9, 'Waiting for Rami to accept');
   let offeredVersion = await versionOf(offered.id);
   const offeredSubmit = await managerClients[1]!.call('POST', `/api/v1/services/${offered.id}/submit`, { version: offeredVersion });
-  const offeredAssign = await managerClients[1]!.call('POST', `/api/v1/services/${offered.id}/assign`, { driverId: rami.id, version: offeredSubmit.data.version });
+  const offeredAssign = await managerClients[1]!.call('POST', `/api/v1/services/${offered.id}/assign`, { driverId: rami.id, version: offeredSubmit.data.version }, { 'Idempotency-Key': `assign-${offered.id}` });
   record('Offer still open for Rami', offeredAssign.status === 200, `${offeredAssign.status}`);
 
   const rejected = await makeService('tyre-replacement', 10, 10, 'Layla will reject this offer');
   let rejectedVersion = await versionOf(rejected.id);
   const rejectedSubmit = await managerClients[0]!.call('POST', `/api/v1/services/${rejected.id}/submit`, { version: rejectedVersion });
-  const rejectedAssign = await managerClients[0]!.call('POST', `/api/v1/services/${rejected.id}/assign`, { driverId: layla.id, version: rejectedSubmit.data.version });
+  const rejectedAssign = await managerClients[0]!.call('POST', `/api/v1/services/${rejected.id}/assign`, { driverId: layla.id, version: rejectedSubmit.data.version }, { 'Idempotency-Key': `assign-${rejected.id}` });
   const reject = await layla.client.call('POST', `/api/v1/driver/assignments/${rejectedAssign.data.id}/respond`, { decision: 'rejected', reason: 'Already committed to another arrival' });
   record('Driver rejects assignment', reject.status === 200, `${reject.status}`);
 
   const onLeave = await makeService('flat-tyre', 11, 11, 'Must not go to Sara');
   let leaveVersion = await versionOf(onLeave.id);
   const leaveSubmit = await managerClients[0]!.call('POST', `/api/v1/services/${onLeave.id}/submit`, { version: leaveVersion });
-  const leaveAssign = await managerClients[0]!.call('POST', `/api/v1/services/${onLeave.id}/assign`, { driverId: sara.id, version: leaveSubmit.data.version });
+  const leaveAssign = await managerClients[0]!.call('POST', `/api/v1/services/${onLeave.id}/assign`, { driverId: sara.id, version: leaveSubmit.data.version }, { 'Idempotency-Key': `assign-${onLeave.id}` });
   note('Unavailable driver cannot be assigned', leaveAssign.status >= 400, `${leaveAssign.status} ${leaveAssign.error?.code}`);
 
   for (let index = 0; index < 4; index += 1) {
@@ -505,14 +513,14 @@ async function main(): Promise<void> {
 
   const missing = await managerClients[0]!.call('POST', '/api/v1/services', { serviceTypeId: customers[0]!.id });
   note('Invalid service type rejected', missing.status === 404 || missing.status === 400, `${missing.status}`);
-  const again = await rami.client.call('POST', `/api/v1/driver/services/${offered.id}/complete`, { version: 0 });
+  const again = await rami.client.call('POST', `/api/v1/driver/services/${offered.id}/complete`, { version: 0 }, { 'Idempotency-Key': `complete-early-${offered.id}` });
   note('Complete before start rejected', again.status >= 400, `${again.status}`);
 
   const race = await makeService('jump-start', 2, 12, 'Two managers assign together');
   const raceVersion = (await managerClients[0]!.call('POST', `/api/v1/services/${race.id}/submit`, { version: await versionOf(race.id) })).data.version;
   const [first, second] = await Promise.all([
-    managerClients[0]!.call('POST', `/api/v1/services/${race.id}/assign`, { driverId: rami.id, version: raceVersion }),
-    managerClients[1]!.call('POST', `/api/v1/services/${race.id}/assign`, { driverId: layla.id, version: raceVersion })
+    managerClients[0]!.call('POST', `/api/v1/services/${race.id}/assign`, { driverId: rami.id, version: raceVersion }, { 'Idempotency-Key': `race-a-${race.id}` }),
+    managerClients[1]!.call('POST', `/api/v1/services/${race.id}/assign`, { driverId: layla.id, version: raceVersion }, { 'Idempotency-Key': `race-b-${race.id}` })
   ]);
   const statuses = [first.status, second.status].sort();
   note('Concurrent assignment yields one winner', statuses.filter(status => status === 200).length === 1, JSON.stringify(statuses));

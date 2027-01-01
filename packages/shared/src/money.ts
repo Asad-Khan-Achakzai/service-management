@@ -62,6 +62,23 @@ export function formatMinor(value: Minor, fractionDigits = 2): string {
   return major.toFixed(fractionDigits);
 }
 
+/**
+ * Parse a major-unit amount into integer minor units.
+ * Uses 2 fraction digits for every currency, matching formatMinor().
+ * Empty or invalid input returns null. More than 2 decimal places is invalid.
+ */
+export function parseMajorToMinor(input: string): number | null {
+  const trimmed = input.trim().replace(/,/g, '');
+  if (!trimmed) return null;
+  if (!/^-?\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const negative = trimmed.startsWith('-');
+  const [whole, fraction = ''] = trimmed.replace('-', '').split('.');
+  const factor = 100;
+  const minor = Number(whole) * factor + Number((fraction + '00').slice(0, 2));
+  if (!Number.isInteger(minor)) return null;
+  return negative ? -minor : minor;
+}
+
 /** A ledger line direction. Debits are positive, credits negative, in balance checks. */
 export type Direction = 'debit' | 'credit';
 

@@ -13,6 +13,10 @@ export interface OutboxDoc {
   lockedUntil: Date | null;
   attempts: number;
   dispatchedAt: Date | null;
+  nextAttemptAt: Date | null;
+  lastError: string | null;
+  /** Set only after dispatch, so an undelivered or dead event is never removed by TTL. */
+  deleteAt: Date | null;
   createdAt: Date;
 }
 
@@ -34,11 +38,16 @@ const outboxSchema = new Schema<OutboxDoc>(
     lockedUntil: { type: Date, default: null },
     attempts: { type: Number, required: true, default: 0 },
     dispatchedAt: { type: Date, default: null },
+    nextAttemptAt: { type: Date, default: null },
+    lastError: { type: String, default: null },
+    deleteAt: { type: Date, default: null },
     createdAt: { type: Date, required: true, default: () => new Date() }
   },
   { versionKey: false }
 );
 
 outboxSchema.index({ status: 1, _id: 1 });
+outboxSchema.index({ status: 1, nextAttemptAt: 1, _id: 1 });
+outboxSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 });
 
 export const OutboxEvent = globalModel<OutboxDoc>('OutboxEvent', outboxSchema);

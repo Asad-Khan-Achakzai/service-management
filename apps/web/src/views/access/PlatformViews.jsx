@@ -13,7 +13,9 @@ import MenuItem from '@mui/material/MenuItem'
 import Typography from '@mui/material/Typography'
 
 import Link from '@components/Link'
+import PasswordField from '@components/PasswordField'
 import CustomTextField from '@core/components/mui/TextField'
+import TimezoneField from '@/components/TimezoneField'
 import { api } from '@/libs/apiClient'
 import { formatWhen } from '@/libs/formatWhen'
 import { ErrorAlert, PageHeader } from './AccessChrome'
@@ -143,14 +145,14 @@ return api.post('/platform/companies', body)
         <Grid size={{ xs: 12 }}><CustomTextField label='Slug' value={form.slug} onChange={event => setForm({ ...form, slug: event.target.value })} /></Grid>
         <Grid size={{ xs: 12 }}><CustomTextField label='Company Admin name' value={form.owner.name} onChange={event => setForm({ ...form, owner: { ...form.owner, name: event.target.value } })} /></Grid>
         <Grid size={{ xs: 12 }}><CustomTextField label='Company Admin email' value={form.owner.email} onChange={event => setForm({ ...form, owner: { ...form.owner, email: event.target.value } })} /></Grid>
-        <Grid size={{ xs: 12 }}><CustomTextField label='Company Admin password' type='password' value={form.owner.password} onChange={event => setForm({ ...form, owner: { ...form.owner, password: event.target.value } })} /></Grid>
+        <Grid size={{ xs: 12 }}><PasswordField label='Company Admin password' value={form.owner.password} onChange={event => setForm({ ...form, owner: { ...form.owner, password: event.target.value } })} /></Grid>
       </FormDialog>
       <FormDialog open={Boolean(editItem)} title='Edit company' onClose={() => setEditItem(null)} onSave={() => update.mutate()} saving={update.isPending} error={update.error} maxWidth='sm'>
         <Grid size={{ xs: 12 }}><CustomTextField label='Legal name' value={editForm.legalName} onChange={event => setEditForm({ ...editForm, legalName: event.target.value })} /></Grid>
         <Grid size={{ xs: 12 }}><CustomTextField label='Trading name' value={editForm.tradingName} onChange={event => setEditForm({ ...editForm, tradingName: event.target.value })} /></Grid>
         <Grid size={{ xs: 12 }}><CustomTextField label='Email' value={editForm.email} onChange={event => setEditForm({ ...editForm, email: event.target.value })} /></Grid>
         <Grid size={{ xs: 12 }}><CustomTextField label='Phone' value={editForm.phone} onChange={event => setEditForm({ ...editForm, phone: event.target.value })} /></Grid>
-        <Grid size={{ xs: 12 }}><CustomTextField label='Timezone' value={editForm.timezone} onChange={event => setEditForm({ ...editForm, timezone: event.target.value })} /></Grid>
+        <Grid size={{ xs: 12 }}><TimezoneField value={editForm.timezone} onChange={timezone => setEditForm({ ...editForm, timezone })} /></Grid>
       </FormDialog>
       <DetailsDialog open={Boolean(viewItem)} title='Company Details' onClose={() => setViewItem(null)} onEdit={viewItem ? () => { const item = viewItem;
 
@@ -290,7 +292,7 @@ export function PlatformUsersView() {
       <FormDialog open={open} title='Add platform user' onClose={() => setOpen(false)} onSave={() => create.mutate()} saveLabel='Create' saving={create.isPending} error={create.error} maxWidth='sm'>
         <Grid size={{ xs: 12 }}><CustomTextField label='Name' value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></Grid>
         <Grid size={{ xs: 12 }}><CustomTextField label='Email' value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} /></Grid>
-        <Grid size={{ xs: 12 }}><CustomTextField label='Password' type='password' value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} /></Grid>
+        <Grid size={{ xs: 12 }}><PasswordField label='Password' value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} /></Grid>
       </FormDialog>
       <FormDialog open={Boolean(editItem)} title='Edit platform user' onClose={() => setEditItem(null)} onSave={() => update.mutate()} saving={update.isPending} error={update.error} maxWidth='sm'>
         <Grid size={{ xs: 12 }}><CustomTextField label='Name' value={editForm.name} onChange={event => setEditForm({ ...editForm, name: event.target.value })} /></Grid>

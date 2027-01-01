@@ -34,7 +34,7 @@ export default function ServicesRoute() {
     <Screen>
       <Header title="Services" />
       {session.workspace?.capabilities.createService ? <Button label="Create service" onPress={() => router.push('/create')} /> : null}
-      <SearchField value={q} onChangeText={value => { setCursor(null); setQ(value); }} placeholder="Search reference, customer, notes" />
+      <SearchField value={q} onChangeText={value => { setCursor(null); setQ(value); }} placeholder="Search title, reference, customer, notes" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {STATUSES.map(item => (
           <Chip key={item || 'all'} label={item ? item.replaceAll('_', ' ') : 'All'} selected={status === item} onPress={() => { setCursor(null); setStatus(item); }} />
@@ -46,8 +46,8 @@ export default function ServicesRoute() {
       {rows.map(row => (
         <ListRow
           key={row.id}
-          title={row.reference}
-          subtitle={assignmentStateCopy(row.status, null)}
+          title={row.title || row.reference}
+          subtitle={`${row.reference} · ${assignmentStateCopy(row.status, null)}`}
           meta={`${row.customer?.name || 'No customer'} · ${row.paymentStatus || 'unpaid'}`}
           onPress={() => router.push(`/service/${row.id}`)}
         />

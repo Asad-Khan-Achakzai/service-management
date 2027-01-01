@@ -7,12 +7,14 @@ import { writeAudit } from '../../core/audit/audit';
 import { Job } from '../../core/queue/work-queue.model';
 import { assertPasswordPolicy, hashPassword } from './crypto';
 import { Company, Role, Session, SupportAccess, User, type CompanyDoc, type ManagerCreation } from './models';
+import { hub } from '../../core/realtime/hub';
 import { notifyOwners } from './notifications';
 import { normalizeEmail, slugify } from './phone';
 import { ROLE_TEMPLATES } from './role-templates';
 import { assertEmailAvailable, assertIdentityWritesOpen, claimActiveEmail, identityEmail } from './email-identity';
 import { publicUser } from './auth.service';
 import { readPolicies } from '../ops/policies';
+import { isIanaTimezone } from '../ops/timezone';
 import type { PublicUser } from './principal';
 
 export interface CreateCompanyInput {
@@ -30,6 +32,7 @@ export interface CreateCompanyInput {
 export async function createCompany(input: CreateCompanyInput, actor: { id: string; label: string }): Promise<unknown> {
   const slug = slugify(input.slug || input.tradingName);
   if (!slug) throw new AppError('VALIDATION', 'A company slug is required');
+  if (input.timezone) assertTimezone(input.timezone);
   assertIdentityWritesOpen();
   const ownerEmail = identityEmail(input.owner.email);
   if (!ownerEmail) throw new AppError('VALIDATION', 'A company admin email is required');
@@ -153,7 +156,10 @@ export async function updateCompany(id: string, patch: Partial<Pick<CompanyDoc, 
   if (patch.phone !== undefined) company.phone = patch.phone;
   if (patch.address !== undefined) company.address = patch.address;
   if (patch.currency) company.currency = patch.currency;
-  if (patch.timezone) company.timezone = patch.timezone;
+  if (patch.timezone) {
+    assertTimezone(patch.timezone);
+    company.timezone = patch.timezone;
+  }
   await withTransaction(async session => {
     await company.save({ session });
     await writeAudit(session, {
@@ -187,6 +193,7 @@ export async function setCompanyStatus(id: string, status: string): Promise<unkn
       after: { status, sessionGeneration: company.sessionGeneration }
     });
   });
+  if (status === CompanyStatus.Suspended || status === CompanyStatus.Deactivated) hub.closeCompany(String(company._id));
   return companyJson(company);
 }
 
@@ -196,7 +203,10 @@ export async function updateSettings(patch: { managerCreation?: ManagerCreation;
   if (!company) throw AppError.notFound();
   if (patch.managerCreation) company.settings.managerCreation = patch.managerCreation;
   if (patch.locale) company.settings.locale = patch.locale;
-  if (patch.timezone) company.timezone = patch.timezone;
+  if (patch.timezone) {
+    assertTimezone(patch.timezone);
+    company.timezone = patch.timezone;
+  }
   if (patch.currency) company.currency = patch.currency;
   if (patch.tradingName) company.tradingName = patch.tradingName;
   if (patch.phone !== undefined) company.phone = patch.phone;
@@ -245,7 +255,8 @@ export async function requestSupport(companyId: string, requesterId: string, rea
           type: 'support.requested',
           title: 'Platform support access requested',
           body: reason.trim(),
-          link: '/admin/support'
+          dedupKey: `support:${String(doc._id)}:requested`,
+          destination: { kind: 'admin_support' }
         });
       })
   );
@@ -388,6 +399,8 @@ export async function updatePlatformUser(id: string, patch: { name?: string; sta
     user.status = patch.status;
     if (patch.status !== UserStatus.Active) {
       await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+      const { revokeRefreshTokens } = await import('./session-revoke');
+      await revokeRefreshTokens({ userId: user._id });
     }
   }
   await user.save();
@@ -447,6 +460,10 @@ export async function ensurePlatformSeed(email?: string, password?: string): Pro
   await createPlatformUser({ name: 'Platform Admin', email, password, permissionKeys: [...PLATFORM_PERMISSION_KEYS] });
 }
 
+function assertTimezone(value: string): void {
+  if (!isIanaTimezone(value)) throw new AppError('VALIDATION', 'Choose a valid timezone.');
+}
+
 function companyJson(company: CompanyDoc & { _id?: unknown }) {
   return {
     id: String(company._id),
@@ -462,7 +479,8 @@ function companyJson(company: CompanyDoc & { _id?: unknown }) {
     settings: company.settings,
     policies: readPolicies(company.policies),
     modules: company.modules ?? {},
-    sessionGeneration: company.sessionGeneration
+    sessionGeneration: company.sessionGeneration,
+    logoAttachmentId: company.logoAttachmentId ? String(company.logoAttachmentId) : null
   };
 }
 

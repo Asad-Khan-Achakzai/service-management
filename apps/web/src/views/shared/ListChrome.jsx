@@ -80,6 +80,37 @@ return list.filter(row => matcher(row, search))
   return { page, setPage, rowsPerPage, setRowsPerPage, filtered, pageRows }
 }
 
+export function SearchField({ value, onChange, placeholder, className }) {
+  const [editable, setEditable] = useState(false)
+
+  const unlock = event => {
+    event.currentTarget.readOnly = false
+    setEditable(true)
+  }
+
+  return (
+    <CustomTextField
+      type='search'
+      name='list-search'
+      autoComplete='off'
+      value={value}
+      onChange={event => onChange(event.target.value)}
+      placeholder={placeholder}
+      className={className}
+      slotProps={{
+        htmlInput: {
+          autoComplete: 'off',
+          autoCorrect: 'off',
+          spellCheck: false,
+          readOnly: !editable,
+          onFocus: unlock,
+          onMouseDown: unlock
+        }
+      }}
+    />
+  )
+}
+
 export function AddButton({ label, onClick, disabled }) {
   return (
     <Button variant='contained' startIcon={<i className='tabler-plus' />} onClick={onClick} disabled={disabled}>
@@ -182,9 +213,9 @@ export function ListCard({
       <CardHeader title={title} action={action} />
       {onSearch ? (
         <div className='flex flex-wrap items-center justify-between gap-4 pli-6 pbe-4'>
-          <CustomTextField
+          <SearchField
             value={search}
-            onChange={event => onSearch(event.target.value)}
+            onChange={onSearch}
             placeholder={searchPlaceholder}
             className='is-full sm:is-auto sm:min-is-[280px]'
           />
@@ -218,30 +249,38 @@ export function ListCard({
 export function FormDialog({ open, title, onClose, onSave, saveLabel = 'Save', saving, saveDisabled, error, children, maxWidth = 'md' }) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth={maxWidth} fullWidth scroll='paper'>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent>
-        <Grid container spacing={4} className='pbs-4'>
-          {children}
-          {error ? (
-            <Grid size={{ xs: 12 }}>
-              <ErrorAlert error={error} />
-            </Grid>
+      <form
+        autoComplete='off'
+        onSubmit={event => {
+          event.preventDefault()
+          if (!saveDisabled && !saving) onSave?.()
+        }}
+      >
+        <DialogTitle>{title}</DialogTitle>
+        <DialogContent>
+          <Grid container spacing={4} className='pbs-4'>
+            {children}
+            {error ? (
+              <Grid size={{ xs: 12 }}>
+                <ErrorAlert error={error} />
+              </Grid>
+            ) : null}
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button type='button' onClick={onClose}>Cancel</Button>
+          {onSave ? (
+            <Button
+              type='submit'
+              variant='contained'
+              disabled={saveDisabled || saving}
+              startIcon={saving ? <CircularProgress size={18} color='inherit' /> : undefined}
+            >
+              {saving ? 'Saving...' : saveLabel}
+            </Button>
           ) : null}
-        </Grid>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        {onSave ? (
-          <Button
-            variant='contained'
-            disabled={saveDisabled || saving}
-            onClick={onSave}
-            startIcon={saving ? <CircularProgress size={18} color='inherit' /> : undefined}
-          >
-            {saving ? 'Saving...' : saveLabel}
-          </Button>
-        ) : null}
-      </DialogActions>
+        </DialogActions>
+      </form>
     </Dialog>
   )
 }

@@ -6,23 +6,43 @@ import { OutboxEvent, type OutboxDoc } from './outbox.model';
 
 /**
  * Durable consumer for an outbox event type. Runs at least once, so it must be
- * idempotent by a key derived from the event id (plan section 16). Examples (later
- * phases): writing in-app notifications, enqueuing follow-up jobs.
+ * idempotent by a key derived from the event (plan section 16).
  */
 export type DurableConsumer = (event: OutboxDoc & { _id: unknown }) => Promise<void>;
 
 const durableConsumers = new Map<string, DurableConsumer[]>();
+/** Types whose raw payload must not reach browsers. Their consumer publishes its own hint after commit. */
+const internalTypes = new Set<string>();
+/** Types left in the outbox while a prerequisite (the notification migration) is missing. */
+let pausedTypes: string[] = [];
 
-export function registerDurableConsumer(type: string, consumer: DurableConsumer): void {
+export function registerDurableConsumer(type: string, consumer: DurableConsumer, options: { internal?: boolean } = {}): void {
   const list = durableConsumers.get(type) ?? [];
   list.push(consumer);
   durableConsumers.set(type, list);
+  if (options.internal) internalTypes.add(type);
+}
+
+export function pauseOutboxTypes(types: string[]): void {
+  pausedTypes = [...types];
 }
 
 const WORKER_ID = `relay-${process.pid}-${randomUUID().slice(0, 8)}`;
+export const OUTBOX_MAX_ATTEMPTS = 10;
+const LEASE_MS = 60_000;
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const BACKOFF_MS = [1_000, 5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000];
+
+function backoff(attempts: number): number {
+  return BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length) - 1] ?? BACKOFF_MS[0]!;
+}
 
 async function dispatchOne(doc: OutboxDoc & { _id: unknown }): Promise<void> {
-  // Broadcast to connected SSE clients (best effort).
+  // Consumers commit first. A browser told to refetch must find the new data.
+  for (const consumer of durableConsumers.get(doc.type) ?? []) {
+    await consumer(doc);
+  }
+  if (internalTypes.has(doc.type)) return;
   const event: RealtimeEvent = {
     id: String(doc._id),
     companyId: String(doc.companyId),
@@ -31,27 +51,27 @@ async function dispatchOne(doc: OutboxDoc & { _id: unknown }): Promise<void> {
     audience: doc.audience
   };
   hub.publish(event);
-
-  // Run durable consumers (idempotent).
-  for (const consumer of durableConsumers.get(doc.type) ?? []) {
-    await consumer(doc);
-  }
 }
 
 /**
- * Claim and dispatch one pending event (or one whose processing lease expired). Returns
- * true if an event was processed. Exposed for tests and used by the polling loop.
+ * Claim and dispatch one due event (or one whose processing lease expired). Returns true
+ * if an event was processed. The lock token fences a slow worker: once its lease is taken
+ * over, it can no longer change the event's state.
  */
 export async function relayOnce(): Promise<boolean> {
   const now = new Date();
-  const leaseUntil = new Date(now.getTime() + config.outboxPollMs * 10);
+  const lock = `${WORKER_ID}:${randomUUID()}`;
 
   const claimed = await OutboxEvent.findOneAndUpdate(
     {
       status: 'pending',
-      $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }]
+      ...(pausedTypes.length ? { type: { $nin: pausedTypes } } : {}),
+      $and: [
+        { $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] },
+        { $or: [{ nextAttemptAt: null }, { nextAttemptAt: { $lte: now } }] }
+      ]
     },
-    { $set: { lockedBy: WORKER_ID, lockedUntil: leaseUntil }, $inc: { attempts: 1 } },
+    { $set: { lockedBy: lock, lockedUntil: new Date(now.getTime() + LEASE_MS) }, $inc: { attempts: 1 } },
     { sort: { _id: 1 }, new: true }
   );
 
@@ -59,19 +79,31 @@ export async function relayOnce(): Promise<boolean> {
 
   try {
     await dispatchOne(claimed as OutboxDoc & { _id: unknown });
+    const done = new Date();
     await OutboxEvent.updateOne(
-      { _id: claimed._id },
-      { $set: { status: 'dispatched', dispatchedAt: new Date(), lockedBy: null, lockedUntil: null } }
+      { _id: claimed._id, lockedBy: lock },
+      { $set: { status: 'dispatched', dispatchedAt: done, deleteAt: new Date(done.getTime() + RETENTION_MS), lockedBy: null, lockedUntil: null, lastError: null } }
     );
   } catch (err) {
-    // Leave pending; the lease will expire and another claim will retry.
-    logger.error({ err, outboxId: String(claimed._id), type: claimed.type }, 'outbox dispatch failed');
-    await OutboxEvent.updateOne({ _id: claimed._id }, { $set: { lockedBy: null, lockedUntil: now } });
+    const dead = claimed.attempts >= OUTBOX_MAX_ATTEMPTS;
+    logger.error({ err, outboxId: String(claimed._id), type: claimed.type, attempts: claimed.attempts, dead }, 'outbox dispatch failed');
+    await OutboxEvent.updateOne(
+      { _id: claimed._id, lockedBy: lock },
+      {
+        $set: {
+          status: dead ? 'dead' : 'pending',
+          lastError: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+          nextAttemptAt: dead ? null : new Date(Date.now() + backoff(claimed.attempts)),
+          lockedBy: null,
+          lockedUntil: null
+        }
+      }
+    );
   }
   return true;
 }
 
-/** Drain all currently pending events (used by tests). */
+/** Drain all currently due events (used by tests). */
 export async function drainOutbox(max = 1000): Promise<number> {
   let processed = 0;
   while (processed < max) {
@@ -83,10 +115,13 @@ export async function drainOutbox(max = 1000): Promise<number> {
 }
 
 let timer: NodeJS.Timeout | null = null;
+let running = false;
 
 export function startOutboxRelay(): void {
   if (timer) return;
   const tick = async () => {
+    if (running) return;
+    running = true;
     try {
       // Drain quickly on each tick so bursts are not delayed a full interval.
       let guard = 0;
@@ -95,6 +130,8 @@ export function startOutboxRelay(): void {
       }
     } catch (err) {
       logger.error({ err }, 'outbox relay tick failed');
+    } finally {
+      running = false;
     }
   };
   timer = setInterval(() => void tick(), config.outboxPollMs);

@@ -11,9 +11,12 @@ export interface EmployeeDoc {
   designation?: string | null;
   department?: string | null;
   joiningDate?: Date | null;
+  leavingDate?: Date | null;
   employmentStatus: string;
   userId?: Types.ObjectId | null;
   emergencyContact?: string | null;
+  shiftAssignmentVersion: number;
+  photoAttachmentId?: Types.ObjectId | null;
 }
 const employeeSchema = new Schema<EmployeeDoc>(
   {
@@ -25,9 +28,12 @@ const employeeSchema = new Schema<EmployeeDoc>(
     designation: { type: String, default: null },
     department: { type: String, default: null },
     joiningDate: { type: Date, default: null },
+    leavingDate: { type: Date, default: null },
     employmentStatus: { type: String, required: true, default: 'active' },
     userId: { type: Schema.Types.ObjectId, default: null },
-    emergencyContact: { type: String, default: null }
+    emergencyContact: { type: String, default: null },
+    shiftAssignmentVersion: { type: Number, required: true, default: 0 },
+    photoAttachmentId: { type: Schema.Types.ObjectId, default: null }
   },
   { timestamps: true, collection: 'employees' }
 );
@@ -258,6 +264,7 @@ export interface FleetVehicleDoc {
   odometer?: number | null;
   capabilityTags: string[];
   version: number;
+  photoAttachmentId?: Types.ObjectId | null;
 }
 const fleetSchema = new Schema<FleetVehicleDoc>(
   {
@@ -270,7 +277,8 @@ const fleetSchema = new Schema<FleetVehicleDoc>(
     assignedDriverId: { type: Schema.Types.ObjectId, default: null },
     odometer: { type: Number, default: null },
     capabilityTags: { type: [String], default: [] },
-    version: { type: Number, required: true, default: 0 }
+    version: { type: Number, required: true, default: 0 },
+    photoAttachmentId: { type: Schema.Types.ObjectId, default: null }
   },
   { timestamps: true, collection: 'vehicles' }
 );
@@ -312,6 +320,7 @@ export interface ShiftDoc {
   endMinutes: number;
   graceMinutes: number;
   active: boolean;
+  deactivatedEffectiveDate?: string | null;
 }
 const shiftSchema = new Schema<ShiftDoc>(
   {
@@ -319,11 +328,66 @@ const shiftSchema = new Schema<ShiftDoc>(
     startMinutes: { type: Number, required: true },
     endMinutes: { type: Number, required: true },
     graceMinutes: { type: Number, required: true, default: 10 },
-    active: { type: Boolean, default: true }
+    active: { type: Boolean, default: true },
+    deactivatedEffectiveDate: { type: String, default: null }
   },
   { timestamps: true, collection: 'shifts' }
 );
+shiftSchema.index({ companyId: 1, name: 1 }, { unique: true });
 export const Shift = tenantModel<ShiftDoc>('Shift', shiftSchema);
+
+export interface ShiftRevisionDoc {
+  companyId: Types.ObjectId;
+  shiftId: Types.ObjectId;
+  effectiveFrom: string;
+  previous: { name: string; startMinutes: number; endMinutes: number; graceMinutes: number };
+  next: { name: string; startMinutes: number; endMinutes: number; graceMinutes: number };
+  changedBy: string;
+  changedAt: Date;
+}
+const shiftRevisionSchema = new Schema<ShiftRevisionDoc>(
+  {
+    shiftId: { type: Schema.Types.ObjectId, required: true },
+    effectiveFrom: { type: String, required: true },
+    previous: { type: Schema.Types.Mixed, required: true },
+    next: { type: Schema.Types.Mixed, required: true },
+    changedBy: { type: String, required: true },
+    changedAt: { type: Date, required: true }
+  },
+  { timestamps: true, collection: 'shift_revisions' }
+);
+shiftRevisionSchema.index({ companyId: 1, shiftId: 1, effectiveFrom: 1 });
+export const ShiftRevision = tenantModel<ShiftRevisionDoc>('ShiftRevision', shiftRevisionSchema);
+
+export interface EmployeeShiftAssignmentDoc {
+  companyId: Types.ObjectId;
+  employeeId: Types.ObjectId;
+  shiftId: Types.ObjectId;
+  workingDays: number[];
+  effectiveFrom: string;
+  effectiveTo?: string | null;
+  assignedBy: string;
+  endedBy?: string | null;
+  endReason?: string | null;
+  cancelled: boolean;
+}
+const employeeShiftAssignmentSchema = new Schema<EmployeeShiftAssignmentDoc>(
+  {
+    employeeId: { type: Schema.Types.ObjectId, required: true },
+    shiftId: { type: Schema.Types.ObjectId, required: true },
+    workingDays: { type: [Number], required: true },
+    effectiveFrom: { type: String, required: true },
+    effectiveTo: { type: String, default: null },
+    assignedBy: { type: String, required: true },
+    endedBy: { type: String, default: null },
+    endReason: { type: String, default: null },
+    cancelled: { type: Boolean, required: true, default: false }
+  },
+  { timestamps: true, collection: 'employee_shift_assignments' }
+);
+employeeShiftAssignmentSchema.index({ companyId: 1, employeeId: 1, effectiveFrom: 1 });
+employeeShiftAssignmentSchema.index({ companyId: 1, shiftId: 1, effectiveFrom: 1 });
+export const EmployeeShiftAssignment = tenantModel<EmployeeShiftAssignmentDoc>('EmployeeShiftAssignment', employeeShiftAssignmentSchema);
 
 export interface ScheduleDoc {
   companyId: Types.ObjectId;
@@ -356,6 +420,20 @@ export interface AttendanceDoc {
   checkOutAt?: Date | null;
   lateMinutes: number;
   result: string;
+  shiftId?: Types.ObjectId | null;
+  shiftSnapshot?: { name: string; startMinutes: number; endMinutes: number; graceMinutes: number; scheduledStartAt?: Date; scheduledEndAt?: Date } | null;
+  lifecycle: string;
+  punctuality: string;
+  departure: string;
+  hoursStatus: string;
+  earlyMinutes: number;
+  earlyLeaveMinutes: number;
+  extraMinutes: number;
+  workedMinutes?: number | null;
+  scheduledEndAt?: Date | null;
+  autoClosedAt?: Date | null;
+  closeReason?: string | null;
+  missingCheckoutNotifiedAt?: Date | null;
 }
 const attendanceSchema = new Schema<AttendanceDoc>(
   {
@@ -368,12 +446,140 @@ const attendanceSchema = new Schema<AttendanceDoc>(
     selfieAttachmentId: { type: Schema.Types.ObjectId, default: null },
     checkOutAt: { type: Date, default: null },
     lateMinutes: { type: Number, required: true, default: 0 },
-    result: { type: String, required: true, default: 'open' }
+    result: { type: String, required: true, default: 'open' },
+    shiftId: { type: Schema.Types.ObjectId, default: null },
+    shiftSnapshot: { type: Schema.Types.Mixed, default: null },
+    lifecycle: { type: String, required: true, default: 'open' },
+    punctuality: { type: String, required: true, default: 'on_time' },
+    departure: { type: String, required: true, default: 'none' },
+    hoursStatus: { type: String, required: true, default: 'unconfirmed' },
+    earlyMinutes: { type: Number, required: true, default: 0 },
+    earlyLeaveMinutes: { type: Number, required: true, default: 0 },
+    extraMinutes: { type: Number, required: true, default: 0 },
+    workedMinutes: { type: Number, default: null },
+    scheduledEndAt: { type: Date, default: null },
+    autoClosedAt: { type: Date, default: null },
+    closeReason: { type: String, default: null },
+    missingCheckoutNotifiedAt: { type: Date, default: null }
   },
   { timestamps: true, collection: 'attendance_sessions' }
 );
 attendanceSchema.index({ companyId: 1, employeeId: 1 }, { unique: true, partialFilterExpression: { open: true } });
 export const AttendanceSession = tenantModel<AttendanceDoc>('AttendanceSession', attendanceSchema);
+
+export interface AttendanceEventDoc {
+  companyId: Types.ObjectId;
+  sessionId?: Types.ObjectId | null;
+  employeeId: Types.ObjectId;
+  type: string;
+  at: Date;
+  actor: string;
+  payload: Record<string, unknown>;
+}
+const attendanceEventSchema = new Schema<AttendanceEventDoc>(
+  {
+    sessionId: { type: Schema.Types.ObjectId, default: null },
+    employeeId: { type: Schema.Types.ObjectId, required: true },
+    type: { type: String, required: true },
+    at: { type: Date, required: true },
+    actor: { type: String, required: true },
+    payload: { type: Schema.Types.Mixed, default: {} }
+  },
+  { timestamps: true, collection: 'attendance_events' }
+);
+attendanceEventSchema.index({ companyId: 1, sessionId: 1, type: 1 });
+export const AttendanceEvent = tenantModel<AttendanceEventDoc>('AttendanceEvent', attendanceEventSchema);
+
+export interface AttendanceCorrectionDoc {
+  companyId: Types.ObjectId;
+  sessionId: Types.ObjectId;
+  employeeId: Types.ObjectId;
+  requestedCheckOutAt: Date;
+  reason: string;
+  status: string;
+  requestedBy: string;
+  decidedBy?: string | null;
+  decidedAt?: Date | null;
+  previous: Record<string, unknown>;
+  attachmentIds?: Types.ObjectId[];
+  createdAt?: Date;
+}
+const correctionSchema = new Schema<AttendanceCorrectionDoc>(
+  {
+    sessionId: { type: Schema.Types.ObjectId, required: true },
+    employeeId: { type: Schema.Types.ObjectId, required: true },
+    requestedCheckOutAt: { type: Date, required: true },
+    reason: { type: String, required: true },
+    status: { type: String, required: true, default: 'pending' },
+    requestedBy: { type: String, required: true },
+    decidedBy: { type: String, default: null },
+    decidedAt: { type: Date, default: null },
+    previous: { type: Schema.Types.Mixed, default: {} },
+    attachmentIds: { type: [Schema.Types.ObjectId], default: [] }
+  },
+  { timestamps: true, collection: 'attendance_corrections' }
+);
+correctionSchema.index({ companyId: 1, sessionId: 1, status: 1 });
+export const AttendanceCorrection = tenantModel<AttendanceCorrectionDoc>('AttendanceCorrection', correctionSchema);
+
+export interface ExceptionalCheckInDoc {
+  companyId: Types.ObjectId;
+  employeeId: Types.ObjectId;
+  reason: string;
+  selfieAttachmentId: Types.ObjectId;
+  lat?: number | null;
+  lng?: number | null;
+  accuracy?: number | null;
+  status: string;
+  requestedBy: string;
+  decidedBy?: string | null;
+  decidedAt?: Date | null;
+  sessionId?: Types.ObjectId | null;
+  createdAt?: Date;
+}
+const exceptionalSchema = new Schema<ExceptionalCheckInDoc>(
+  {
+    employeeId: { type: Schema.Types.ObjectId, required: true },
+    reason: { type: String, required: true },
+    selfieAttachmentId: { type: Schema.Types.ObjectId, required: true },
+    lat: { type: Number, default: null },
+    lng: { type: Number, default: null },
+    accuracy: { type: Number, default: null },
+    status: { type: String, required: true, default: 'pending' },
+    requestedBy: { type: String, required: true },
+    decidedBy: { type: String, default: null },
+    decidedAt: { type: Date, default: null },
+    sessionId: { type: Schema.Types.ObjectId, default: null }
+  },
+  { timestamps: true, collection: 'exceptional_checkins' }
+);
+export const ExceptionalCheckIn = tenantModel<ExceptionalCheckInDoc>('ExceptionalCheckIn', exceptionalSchema);
+
+export interface OperationalAuthorizationDoc {
+  companyId: Types.ObjectId;
+  employeeId: Types.ObjectId;
+  reason: string;
+  startsAt: Date;
+  expiresAt: Date;
+  createdBy: string;
+  revokedAt?: Date | null;
+  revokedBy?: string | null;
+  createdAt?: Date;
+}
+const operationalSchema = new Schema<OperationalAuthorizationDoc>(
+  {
+    employeeId: { type: Schema.Types.ObjectId, required: true },
+    reason: { type: String, required: true },
+    startsAt: { type: Date, required: true },
+    expiresAt: { type: Date, required: true },
+    createdBy: { type: String, required: true },
+    revokedAt: { type: Date, default: null },
+    revokedBy: { type: String, default: null }
+  },
+  { timestamps: true, collection: 'operational_authorizations' }
+);
+operationalSchema.index({ companyId: 1, employeeId: 1, expiresAt: 1 });
+export const OperationalAuthorization = tenantModel<OperationalAuthorizationDoc>('OperationalAuthorization', operationalSchema);
 
 export interface LeaveDoc {
   companyId: Types.ObjectId;
@@ -383,6 +589,10 @@ export interface LeaveDoc {
   to: string;
   reason?: string | null;
   status: string;
+  decidedBy?: string | null;
+  decidedAt?: Date | null;
+  attachmentIds?: Types.ObjectId[];
+  createdAt?: Date;
 }
 const leaveSchema = new Schema<LeaveDoc>(
   {
@@ -391,7 +601,10 @@ const leaveSchema = new Schema<LeaveDoc>(
     from: { type: String, required: true },
     to: { type: String, required: true },
     reason: { type: String, default: null },
-    status: { type: String, required: true, default: 'pending' }
+    status: { type: String, required: true, default: 'pending' },
+    decidedBy: { type: String, default: null },
+    decidedAt: { type: Date, default: null },
+    attachmentIds: { type: [Schema.Types.ObjectId], default: [] }
   },
   { timestamps: true, collection: 'leave_requests' }
 );
@@ -402,45 +615,130 @@ export interface LiveStateDoc {
   driverId: Types.ObjectId;
   lastHeartbeatAt?: Date | null;
   attendanceSessionId?: Types.ObjectId | null;
+  trackingSessionId?: Types.ObjectId | null;
+  trackingMode: string;
+  activeServiceIds: Types.ObjectId[];
   onBreak: boolean;
   workState: string;
   currentServiceId?: Types.ObjectId | null;
-  location?: { type: string; coordinates: number[]; accuracy?: number; recordedAt?: Date } | null;
+  location?: {
+    type: string;
+    coordinates: number[];
+    accuracy?: number | null;
+    recordedAt?: Date;
+    receivedAt?: Date;
+    heading?: number | null;
+    speed?: number | null;
+  } | null;
   deviceId?: string | null;
+  deviceHealth?: string | null;
+  serverHealth?: string | null;
 }
 const liveSchema = new Schema<LiveStateDoc>(
   {
     driverId: { type: Schema.Types.ObjectId, required: true },
     lastHeartbeatAt: { type: Date, default: null },
     attendanceSessionId: { type: Schema.Types.ObjectId, default: null },
+    trackingSessionId: { type: Schema.Types.ObjectId, default: null },
+    trackingMode: { type: String, required: true, default: 'off' },
+    activeServiceIds: { type: [Schema.Types.ObjectId], default: [] },
     onBreak: { type: Boolean, default: false },
     workState: { type: String, required: true, default: 'none' },
     currentServiceId: { type: Schema.Types.ObjectId, default: null },
     location: { type: Schema.Types.Mixed, default: null },
-    deviceId: { type: String, default: null }
+    deviceId: { type: String, default: null },
+    deviceHealth: { type: String, default: null },
+    serverHealth: { type: String, default: null }
   },
   { timestamps: true, collection: 'driver_live_state' }
 );
 liveSchema.index({ companyId: 1, driverId: 1 }, { unique: true });
+liveSchema.index({ companyId: 1, trackingMode: 1, lastHeartbeatAt: -1 });
 export const DriverLiveState = tenantModel<LiveStateDoc>('DriverLiveState', liveSchema);
+
+export interface TrackingMembershipInterval {
+  serviceId: Types.ObjectId;
+  startedAt: Date;
+  endedAt?: Date | null;
+}
+
+export interface TrackingInterruption {
+  reason: string;
+  startedAt: Date;
+  endedAt?: Date | null;
+}
+
+export interface DriverTrackingSessionDoc {
+  companyId: Types.ObjectId;
+  driverId: Types.ObjectId;
+  startedAt: Date;
+  endedAt?: Date | null;
+  open: boolean;
+  activeServiceIds: Types.ObjectId[];
+  membershipIntervals: TrackingMembershipInterval[];
+  interruptions: TrackingInterruption[];
+  deviceId?: string | null;
+}
+const trackingSessionSchema = new Schema<DriverTrackingSessionDoc>(
+  {
+    driverId: { type: Schema.Types.ObjectId, required: true },
+    startedAt: { type: Date, required: true },
+    endedAt: { type: Date, default: null },
+    open: { type: Boolean, required: true, default: true },
+    activeServiceIds: { type: [Schema.Types.ObjectId], default: [] },
+    membershipIntervals: { type: Schema.Types.Mixed, default: [] },
+    interruptions: { type: Schema.Types.Mixed, default: [] },
+    deviceId: { type: String, default: null }
+  },
+  { timestamps: true, collection: 'driver_tracking_sessions' }
+);
+trackingSessionSchema.index({ companyId: 1, driverId: 1 }, { unique: true, partialFilterExpression: { open: true } });
+trackingSessionSchema.index({ companyId: 1, driverId: 1, startedAt: -1 });
+export const DriverTrackingSession = tenantModel<DriverTrackingSessionDoc>('DriverTrackingSession', trackingSessionSchema);
 
 export interface LocationHistoryDoc {
   companyId: Types.ObjectId;
   driverId: Types.ObjectId;
+  trackingSessionId?: Types.ObjectId | null;
+  serviceIds: Types.ObjectId[];
   coordinates: number[];
   accuracy?: number | null;
+  heading?: number | null;
+  speed?: number | null;
   recordedAt: Date;
+  receivedAt?: Date | null;
+  sequence?: number | null;
+  clientPointId?: string | null;
+  source?: string | null;
+  usableForLive: boolean;
+  qualityFlag: string;
 }
 const historySchema = new Schema<LocationHistoryDoc>(
   {
     driverId: { type: Schema.Types.ObjectId, required: true },
+    trackingSessionId: { type: Schema.Types.ObjectId, default: null },
+    serviceIds: { type: [Schema.Types.ObjectId], default: [] },
     coordinates: { type: [Number], required: true },
     accuracy: { type: Number, default: null },
-    recordedAt: { type: Date, required: true }
+    heading: { type: Number, default: null },
+    speed: { type: Number, default: null },
+    recordedAt: { type: Date, required: true },
+    receivedAt: { type: Date, default: null },
+    sequence: { type: Number, default: null },
+    clientPointId: { type: String, default: null },
+    source: { type: String, default: null },
+    usableForLive: { type: Boolean, required: true, default: false },
+    qualityFlag: { type: String, required: true, default: 'ok' }
   },
   { timestamps: true, collection: 'driver_location_history' }
 );
 historySchema.index({ companyId: 1, driverId: 1, recordedAt: -1 });
+historySchema.index({ companyId: 1, serviceIds: 1, recordedAt: 1 });
+historySchema.index({ companyId: 1, trackingSessionId: 1, sequence: 1 });
+historySchema.index(
+  { companyId: 1, driverId: 1, clientPointId: 1 },
+  { unique: true, partialFilterExpression: { clientPointId: { $type: 'string' } } }
+);
 export const LocationHistory = tenantModel<LocationHistoryDoc>('LocationHistory', historySchema);
 
 export interface ServiceDoc {
@@ -448,18 +746,24 @@ export interface ServiceDoc {
   reference: string;
   status: string;
   version: number;
-  serviceTypeId: Types.ObjectId;
-  typeVersionId: Types.ObjectId;
-  typeSnapshot: Record<string, unknown>;
+  title?: string | null;
+  serviceTypeId?: Types.ObjectId | null;
+  typeVersionId?: Types.ObjectId | null;
+  typeSnapshot?: Record<string, unknown> | null;
   customerId?: Types.ObjectId | null;
   customerVehicleId?: Types.ObjectId | null;
   customerSnapshot?: Record<string, unknown> | null;
+  contactPhone?: { raw?: string | null; normalized?: string | null } | null;
   location?: { address?: string; type?: string; coordinates?: number[] } | null;
   destination?: { address?: string; type?: string; coordinates?: number[] } | null;
   distanceKm?: number | null;
   attributes: Record<string, unknown>;
-  pricingSnapshot: { lines: unknown[]; grossMinor: number; discountMinor: number; taxMinor: number; netMinor: number };
+  pricingSnapshot: { lines: unknown[]; grossMinor: number; discountMinor: number; taxMinor: number; netMinor: number; source?: string; priceEntered?: boolean };
   notes?: string | null;
+  notesFormat?: 'plain' | 'html' | null;
+  notesPlain?: string | null;
+  intakeAttachmentIds: Types.ObjectId[];
+  intakeIdempotencyKey?: string | null;
   paymentStatus: string;
   recognisedMinor: number;
   appliedMinor: number;
@@ -472,6 +776,7 @@ export interface ServiceDoc {
   currentAssignmentId?: Types.ObjectId | null;
   currentDriverId?: Types.ObjectId | null;
   cancelReason?: string | null;
+  photoAttachmentIds: Types.ObjectId[];
   civilDate: string;
 }
 const serviceSchema = new Schema<ServiceDoc>(
@@ -479,18 +784,24 @@ const serviceSchema = new Schema<ServiceDoc>(
     reference: { type: String, required: true },
     status: { type: String, required: true },
     version: { type: Number, required: true, default: 0 },
-    serviceTypeId: { type: Schema.Types.ObjectId, required: true },
-    typeVersionId: { type: Schema.Types.ObjectId, required: true },
-    typeSnapshot: { type: Schema.Types.Mixed, required: true },
+    title: { type: String, default: null },
+    serviceTypeId: { type: Schema.Types.ObjectId, default: null },
+    typeVersionId: { type: Schema.Types.ObjectId, default: null },
+    typeSnapshot: { type: Schema.Types.Mixed, default: null },
     customerId: { type: Schema.Types.ObjectId, default: null },
     customerVehicleId: { type: Schema.Types.ObjectId, default: null },
     customerSnapshot: { type: Schema.Types.Mixed, default: null },
+    contactPhone: { type: Schema.Types.Mixed, default: null },
     location: { type: Schema.Types.Mixed, default: null },
     destination: { type: Schema.Types.Mixed, default: null },
     distanceKm: { type: Number, default: null },
     attributes: { type: Schema.Types.Mixed, default: {} },
     pricingSnapshot: { type: Schema.Types.Mixed, required: true },
     notes: { type: String, default: null },
+    notesFormat: { type: String, default: null },
+    notesPlain: { type: String, default: null },
+    intakeAttachmentIds: { type: [Schema.Types.ObjectId], default: [] },
+    intakeIdempotencyKey: { type: String, default: null },
     paymentStatus: { type: String, required: true, default: 'unpaid' },
     recognisedMinor: { type: Number, required: true, default: 0 },
     appliedMinor: { type: Number, required: true, default: 0 },
@@ -503,12 +814,17 @@ const serviceSchema = new Schema<ServiceDoc>(
     currentAssignmentId: { type: Schema.Types.ObjectId, default: null },
     currentDriverId: { type: Schema.Types.ObjectId, default: null },
     cancelReason: { type: String, default: null },
+    photoAttachmentIds: { type: [Schema.Types.ObjectId], default: [] },
     civilDate: { type: String, required: true }
   },
   { timestamps: true, collection: 'services' }
 );
 serviceSchema.index({ companyId: 1, reference: 1 }, { unique: true });
 serviceSchema.index({ companyId: 1, status: 1, createdAt: -1 });
+serviceSchema.index(
+  { companyId: 1, intakeIdempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { intakeIdempotencyKey: { $type: 'string' } } }
+);
 export const ServiceJob = tenantModel<ServiceDoc>('ServiceJob', serviceSchema);
 
 export interface AssignmentDoc {
@@ -523,6 +839,8 @@ export interface AssignmentDoc {
   rejectReason?: string | null;
   recommendation?: Record<string, unknown> | null;
   overrideReason?: string | null;
+  /** Why an offer or job ended without a driver answer: expired, cancelled, reassigned, driver_unavailable. */
+  closeReason?: string | null;
   assignedBy: string;
 }
 const assignmentSchema = new Schema<AssignmentDoc>(
@@ -537,6 +855,7 @@ const assignmentSchema = new Schema<AssignmentDoc>(
     rejectReason: { type: String, default: null },
     recommendation: { type: Schema.Types.Mixed, default: null },
     overrideReason: { type: String, default: null },
+    closeReason: { type: String, default: null },
     assignedBy: { type: String, required: true }
   },
   { timestamps: true, collection: 'service_assignments' }
@@ -837,6 +1156,8 @@ export interface ExpenseDoc {
   status: string;
   sourceKey?: string | null;
   journalId?: Types.ObjectId | null;
+  submittedBy?: string | null;
+  receiptAttachmentIds?: Types.ObjectId[];
 }
 const expenseSchema = new Schema<ExpenseDoc>(
   {
@@ -850,7 +1171,9 @@ const expenseSchema = new Schema<ExpenseDoc>(
     driverId: { type: Schema.Types.ObjectId, default: null },
     status: { type: String, required: true },
     sourceKey: { type: String, default: null },
-    journalId: { type: Schema.Types.ObjectId, default: null }
+    journalId: { type: Schema.Types.ObjectId, default: null },
+    submittedBy: { type: String, default: null },
+    receiptAttachmentIds: { type: [Schema.Types.ObjectId], default: [] }
   },
   { timestamps: true, collection: 'expenses' }
 );
@@ -886,6 +1209,7 @@ export interface SettlementDoc {
   status: string;
   journalId?: Types.ObjectId | null;
   version: number;
+  submittedBy?: string | null;
 }
 const settlementSchema = new Schema<SettlementDoc>(
   {
@@ -897,7 +1221,8 @@ const settlementSchema = new Schema<SettlementDoc>(
     direction: { type: String, required: true },
     status: { type: String, required: true },
     journalId: { type: Schema.Types.ObjectId, default: null },
-    version: { type: Number, required: true, default: 0 }
+    version: { type: Number, required: true, default: 0 },
+    submittedBy: { type: String, default: null }
   },
   { timestamps: true, collection: 'driver_settlements' }
 );
@@ -967,6 +1292,7 @@ export interface AssetDoc {
   holderId?: string | null;
   quantity: number;
   version: number;
+  photoAttachmentId?: Types.ObjectId | null;
 }
 const assetSchema = new Schema<AssetDoc>(
   {
@@ -977,7 +1303,8 @@ const assetSchema = new Schema<AssetDoc>(
     holderType: { type: String, default: null },
     holderId: { type: String, default: null },
     quantity: { type: Number, required: true, default: 1 },
-    version: { type: Number, required: true, default: 0 }
+    version: { type: Number, required: true, default: 0 },
+    photoAttachmentId: { type: Schema.Types.ObjectId, default: null }
   },
   { timestamps: true, collection: 'assets' }
 );

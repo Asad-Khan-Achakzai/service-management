@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { createPlatformUser } from '../src/modules/access/company-admin';
+import { assignAlwaysOpenShift, checkInWithSelfie } from './helpers';
 
 const app = createApp();
 const PASSWORD = 'correct-horse-1';
@@ -43,13 +44,16 @@ describe('vehicle operations', () => {
 
     const customer = await owner.post('/api/v1/customers').send({ name: 'Karim', phone: '+971500000001' });
     expectStatus(customer, 201);
-    const driver = await owner.post('/api/v1/drivers').send({
+    const vehicle = await owner.post(`/api/v1/customers/${customer.body.data.id}/vehicles`).send({ plate: 'D 10001', make: 'Toyota' });
+    expectStatus(vehicle, 201);
+    const driver = await owner.post('/api/v1/drivers').set('Idempotency-Key', `drv-${Date.now()}-${Math.random().toString(16).slice(2)}`).send({
       name: 'Sami Driver',
       email: 'sami@ops.test',
       password: PASSWORD,
       phone: '+971500000002'
     });
     expectStatus(driver, 201);
+    await assignAlwaysOpenShift(owner, [driver.body.data.employeeId]);
     const agreement = await owner.post('/api/v1/compensation').send({
       employeeId: driver.body.data.employeeId,
       type: 'percentage',
@@ -61,6 +65,7 @@ describe('vehicle operations', () => {
     const created = await owner.post('/api/v1/services').send({
       serviceTypeId: tyre.id,
       customerId: customer.body.data.id,
+      customerVehicleId: vehicle.body.data.id,
       location: { address: 'Sheikh Zayed Road', lat: 25.2, lng: 55.27 }
     });
     expectStatus(created, 201);
@@ -80,8 +85,9 @@ describe('vehicle operations', () => {
     const submitted = await owner.post(`/api/v1/services/${serviceId}/submit`).send({ version: 0 });
     expectStatus(submitted, 200);
     const worker = await login('sami@ops.test', 'ops');
-    expectStatus(await worker.post('/api/v1/driver/check-in').send({ lat: 25.2, lng: 55.27 }), 201);
-    const assigned = await owner.post(`/api/v1/services/${serviceId}/assign`).send({ driverId: driver.body.data.id, version: submitted.body.data.version });
+    expectStatus(await worker.post('/api/v1/driver/check-in').set('Idempotency-Key', 'checkin-missing-selfie').send({ lat: 25.2, lng: 55.27 }), 400);
+    expectStatus(await checkInWithSelfie(worker, { lat: 25.2, lng: 55.27 }), 201);
+    const assigned = await owner.post(`/api/v1/services/${serviceId}/assign`).set('Idempotency-Key', 'assign-ops-1').send({ driverId: driver.body.data.id, version: submitted.body.data.version });
     expectStatus(assigned, 200);
     const accepted = await worker.post(`/api/v1/driver/assignments/${assigned.body.data.id}/respond`).send({ decision: 'accepted' });
     expectStatus(accepted, 200);
@@ -92,13 +98,13 @@ describe('vehicle operations', () => {
       expectStatus(moved, 200);
       version = moved.body.data.version;
     }
-    const completed = await worker.post(`/api/v1/driver/services/${serviceId}/complete`).send({
+    const completed = await worker.post(`/api/v1/driver/services/${serviceId}/complete`).set('Idempotency-Key', 'complete-ops-1').send({
       version,
       payments: [{ sourceKey: 'cash-1', amountMinor: 8000, method: 'cash', receiverType: 'driver' }]
     });
     expectStatus(completed, 200);
     expect(completed.body.data.service.status).toBe('pending_review');
-    const verified = await owner.post(`/api/v1/services/${serviceId}/verify`).send({ version: completed.body.data.service.version });
+    const verified = await owner.post(`/api/v1/services/${serviceId}/verify`).set('Idempotency-Key', 'verify-ops-1').send({ version: completed.body.data.service.version });
     expectStatus(verified, 200);
     const done = await owner.get(`/api/v1/services/${serviceId}`);
     expect(done.body.data.status).toBe('completed');
@@ -113,7 +119,7 @@ describe('vehicle operations', () => {
     expect(account.body.data.companyOwesMinor).toBe(800);
     expect(account.body.data.driverOwesMinor).toBe(8000);
 
-    const again = await worker.post(`/api/v1/driver/services/${serviceId}/complete`).send({ version: done.body.data.version, payments: [] });
+    const again = await worker.post(`/api/v1/driver/services/${serviceId}/complete`).set('Idempotency-Key', 'complete-ops-2').send({ version: done.body.data.version, payments: [] });
     expect(again.status).toBe(409);
   });
 
@@ -224,7 +230,7 @@ describe('vehicle operations', () => {
 
   it('reads and updates drivers, fleet, assets and partners inside the company', async () => {
     const owner = await ownerOf('crud');
-    const driver = await owner.post('/api/v1/drivers').send({ name: 'Nabil Driver', phone: '+971500000111' });
+    const driver = await owner.post('/api/v1/drivers').set('Idempotency-Key', `drv-${Date.now()}-${Math.random().toString(16).slice(2)}`).send({ name: 'Nabil Driver', phone: '+971500000111' });
     expectStatus(driver, 201);
     const driverId = driver.body.data.id as string;
     expectStatus(await owner.get(`/api/v1/drivers/${driverId}`), 200);

@@ -20,8 +20,11 @@ import Divider from '@mui/material/Divider'
 import MenuItem from '@mui/material/MenuItem'
 import Button from '@mui/material/Button'
 
+import { useQueryClient } from '@tanstack/react-query'
+
 import { api } from '@/libs/apiClient'
 import { useSession } from '@/contexts/SessionContext'
+import { EmployeeAvatar, EmployeePhotoEditor } from '@views/shared/EmployeeAvatar'
 import { useSettings } from '@core/hooks/useSettings'
 
 // Styled component for badge content
@@ -43,6 +46,7 @@ const UserDropdown = () => {
 
   // Hooks
   const router = useRouter()
+  const queryClient = useQueryClient()
   const { settings } = useSettings()
   const session = useSession()
   const name = session?.user?.name || 'Account'
@@ -70,6 +74,8 @@ const UserDropdown = () => {
     } catch {
       // The cookie is cleared by a successful logout. A failed call still leaves the login page.
     }
+
+    queryClient.clear()
     router.push('/login')
     router.refresh()
   }
@@ -83,13 +89,9 @@ const UserDropdown = () => {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         className='mis-2'
       >
-        <Avatar
-          ref={anchorRef}
-          alt={name}
-          src='/images/avatars/1.png'
-          onClick={handleDropdownOpen}
-          className='cursor-pointer bs-[38px] is-[38px]'
-        />
+        <span ref={anchorRef} onClick={handleDropdownOpen} className='cursor-pointer'>
+          <EmployeeAvatar name={name} photoAttachmentId={session?.photoAttachmentId} size={38} />
+        </span>
       </Badge>
       <Popper
         open={open}
@@ -110,7 +112,7 @@ const UserDropdown = () => {
               <ClickAwayListener onClickAway={e => handleDropdownClose(e)}>
                 <MenuList>
                   <div className='flex items-center plb-2 pli-6 gap-2' tabIndex={-1}>
-                    <Avatar alt={name} src='/images/avatars/1.png' />
+                    <EmployeeAvatar name={name} photoAttachmentId={session?.photoAttachmentId} />
                     <div className='flex items-start flex-col'>
                       <Typography className='font-medium' color='text.primary'>
                         {name}
@@ -118,6 +120,11 @@ const UserDropdown = () => {
                       <Typography variant='caption'>{email}</Typography>
                     </div>
                   </div>
+                  {session?.employeeId && !session?.support ? (
+                    <div className='pli-6 plb-2'>
+                      <EmployeePhotoEditor name={name} photoAttachmentId={session?.photoAttachmentId} canEdit />
+                    </div>
+                  ) : null}
                   <Divider className='mlb-1' />
                   <MenuItem className='mli-2 gap-3' onClick={e => handleDropdownClose(e)}>
                     <i className='tabler-user' />

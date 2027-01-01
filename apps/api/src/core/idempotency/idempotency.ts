@@ -32,7 +32,8 @@ const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (plan section 13)
 export async function runIdempotent<T>(
   scope: IdempotencyScope,
   requestHash: string,
-  produce: (session: ClientSession) => Promise<{ statusCode: number; body: T }>
+  produce: (session: ClientSession) => Promise<{ statusCode: number; body: T }>,
+  options: { persistClientErrors?: boolean } = {}
 ): Promise<IdempotentResult<T>> {
   const companyId = getTenantContext()?.companyId ?? null;
   const filter = { companyId, userId: scope.userId, key: scope.key };
@@ -72,6 +73,24 @@ export async function runIdempotent<T>(
       const stored = await IdempotencyKey.findOne(filter).lean();
       if (stored) {
         return replayOrReject(stored, requestHash);
+      }
+    }
+    if (options.persistClientErrors && err instanceof AppError && err.status < 500) {
+      try {
+        await IdempotencyKey.create({
+          ...filter,
+          requestHash,
+          statusCode: err.status,
+          response: { error: { code: err.code, message: err.message, details: err.details } },
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + DEFAULT_TTL_MS)
+        });
+      } catch (storeErr) {
+        if (isDuplicateKeyError(storeErr)) {
+          const stored = await IdempotencyKey.findOne(filter).lean();
+          if (stored) return replayOrReject(stored, requestHash);
+        }
+        throw storeErr;
       }
     }
     throw err;

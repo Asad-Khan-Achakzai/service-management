@@ -1,6 +1,33 @@
 import * as SecureStore from 'expo-secure-store';
 
-const BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+function trimSlash(value: string): string {
+  return value.replace(/\/+$/, '');
+}
+
+function resolveApiBase(): string {
+  const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (configuredUrl) return trimSlash(configuredUrl);
+
+  if (__DEV__) {
+    // Physical devices cannot use localhost. Set EXPO_PUBLIC_API_HOST to the Mac LAN IP
+    // in apps/mobile/.env and restart Metro after the network changes.
+    const host = process.env.EXPO_PUBLIC_API_HOST?.trim() || 'localhost';
+    const port = process.env.EXPO_PUBLIC_API_PORT?.trim() || '4000';
+    return `http://${host}:${port}/api/v1`;
+  }
+
+  return '';
+}
+
+const BASE = resolveApiBase();
+
+function assertApiBase(): void {
+  if (__DEV__) return;
+  if (!BASE.startsWith('https://')) {
+    throw new ApiError(0, 'CONFIG', 'Production builds require EXPO_PUBLIC_API_URL to be an HTTPS API base URL.');
+  }
+}
+
 const ACCESS = 'vsp_access';
 const REFRESH = 'vsp_refresh';
 const DEVICE = 'vsp_device';
@@ -22,6 +49,7 @@ export type ApiOptions = {
   method?: string;
   body?: unknown;
   idempotencyKey?: string;
+  assignmentIdempotencyKey?: string;
   auth?: boolean;
   timeoutMs?: number;
 };
@@ -80,6 +108,7 @@ export async function hasStoredSession(): Promise<boolean> {
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  assertApiBase();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -97,8 +126,14 @@ async function parseJson(res: Response): Promise<Record<string, unknown>> {
 }
 
 function errorFrom(res: Response, json: Record<string, unknown>): ApiError {
-  const error = json.error as { code?: string; message?: string } | undefined;
-  return new ApiError(res.status, error?.code ?? 'ERROR', error?.message ?? 'Request failed');
+  const error = json.error as { code?: string; message?: string; details?: { message?: string }[] } | undefined;
+  const details = Array.isArray(error?.details)
+    ? error.details.map(item => item?.message?.trim()).filter((item): item is string => Boolean(item))
+    : [];
+  const message = error?.message && error.message !== 'Request validation failed'
+    ? error.message
+    : details.join(' ') || error?.message || 'Request failed';
+  return new ApiError(res.status, error?.code ?? 'ERROR', message);
 }
 
 async function doRefresh(): Promise<string | null> {
@@ -150,6 +185,7 @@ async function request<T>(path: string, options: ApiOptions, retried: boolean): 
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  if (options.assignmentIdempotencyKey) headers['Assignment-Idempotency-Key'] = options.assignmentIdempotencyKey;
   const res = await fetchWithTimeout(`${BASE}${path}`, {
     method: options.method ?? 'GET',
     headers,

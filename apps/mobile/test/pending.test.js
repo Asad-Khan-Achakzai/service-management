@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completeReconcile, reuseKey } from '../src/pending.js';
+import { completeReconcile, pendingBelongsTo, reuseKey } from '../src/pending.js';
 
-test('timeout recovery treats pending_review and completed as committed', () => {
-  assert.equal(completeReconcile('pending_review'), 'committed');
-  assert.equal(completeReconcile('completed'), 'committed');
+test('status beyond target is not treated as confirmation of this completion', () => {
+  assert.equal(completeReconcile('pending_review'), 'reconcile');
+  assert.equal(completeReconcile('completed'), 'reconcile');
 });
 
 test('timeout recovery retries only while the job is still in progress', () => {
@@ -16,4 +16,12 @@ test('timeout recovery retries only while the job is still in progress', () => {
 test('retry reuses the original idempotency key', () => {
   assert.equal(reuseKey({ key: 'original-key' }, () => 'new-key'), 'original-key');
   assert.equal(reuseKey(null, () => 'new-key'), 'new-key');
+});
+
+test('pending operations cannot be applied to another company or user', () => {
+  const row = { userId: 'user-a', companyId: 'company-a' };
+  assert.equal(pendingBelongsTo(row, { userId: 'user-a', companyId: 'company-a' }), true);
+  assert.equal(pendingBelongsTo(row, { userId: 'user-b', companyId: 'company-a' }), false);
+  assert.equal(pendingBelongsTo(row, { userId: 'user-a', companyId: 'company-b' }), false);
+  assert.equal(pendingBelongsTo(row, null), false);
 });

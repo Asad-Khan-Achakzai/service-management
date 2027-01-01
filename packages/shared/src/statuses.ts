@@ -112,7 +112,8 @@ export type JobStatus = (typeof JobStatus)[keyof typeof JobStatus];
 
 export const OutboxStatus = {
   Pending: 'pending',
-  Dispatched: 'dispatched'
+  Dispatched: 'dispatched',
+  Dead: 'dead'
 } as const;
 export type OutboxStatus = (typeof OutboxStatus)[keyof typeof OutboxStatus];
 

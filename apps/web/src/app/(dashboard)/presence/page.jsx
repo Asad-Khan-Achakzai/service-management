@@ -1,3 +1,3 @@
 'use client'
-import { PresenceView } from '@views/ops/OpsScreens'
-export default function Page() { return <PresenceView /> }
+import PresenceDashboard from '@views/ops/PresenceDashboard'
+export default function Page() { return <PresenceDashboard /> }

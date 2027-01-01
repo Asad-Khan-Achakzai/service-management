@@ -154,7 +154,18 @@ export async function confirmEmailChange(token: string, ip?: string): Promise<vo
         },
         { session }
       );
+      if (current.employeeId) {
+        const { Employee } = await import('../ops/models');
+        const { assertDriverEmailAvailable } = await import('../ops/driver-identity');
+        await assertDriverEmailAvailable(nextNormalized, {
+          employeeId: String(current.employeeId),
+          userId: String(current._id)
+        }, session);
+        await Employee.updateOne({ _id: current.employeeId }, { $set: { email: nextNormalized } }, { session });
+      }
       await Session.updateMany({ userId: current._id, revokedAt: null }, { $set: { revokedAt: new Date() } }, { session });
+      const { revokeRefreshTokens } = await import('./session-revoke');
+      await revokeRefreshTokens({ userId: current._id }, session);
       await writeAudit(session, {
         action: 'user.email_changed',
         entityType: 'user',

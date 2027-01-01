@@ -10,9 +10,21 @@
 
 const BASE = '/api/v1';
 
+function readableApiMessage(message, details) {
+  const detailMessages = Array.isArray(details)
+    ? details.map(item => (item && typeof item.message === 'string' ? item.message.trim() : '')).filter(Boolean)
+    : [];
+
+  if (detailMessages.length && (!message || message === 'Request validation failed')) {
+    return detailMessages.join(' ');
+  }
+
+  return message || detailMessages.join(' ') || '';
+}
+
 export class ApiError extends Error {
   constructor({ code, message, details, requestId, status }) {
-    super(message || code || 'Request failed');
+    super(readableApiMessage(message, details) || code || 'Request failed');
     this.name = 'ApiError';
     this.code = code;
     this.details = details;

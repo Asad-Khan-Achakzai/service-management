@@ -6,10 +6,11 @@ import { enqueueDailyCompanyJobs } from '../src/modules/ops/ops.routes';
 import { enqueueJob, claimJob, failJob } from '../src/core/queue/work-queue';
 import { processOneJob } from '../src/core/queue/worker';
 import { Job } from '../src/core/queue/work-queue.model';
-import { Expense } from '../src/modules/ops/models';
+import { Expense, ServiceAssignment } from '../src/modules/ops/models';
 import { LocationHistory } from '../src/modules/ops/models';
 import { runAsSystem } from '../src/core/db/tenant-context';
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
+import { assignAlwaysOpenShift, checkInWithSelfie } from './helpers';
 
 const app = createApp();
 const PASSWORD = 'correct-horse-1';
@@ -89,30 +90,37 @@ describe('background jobs administration', () => {
     expectStatus(seeded, 200);
     const tyre = seeded.body.data.types.find((type: { code: string }) => type.code === 'flat-tyre');
     const customer = await owner.post('/api/v1/customers').send({ name: 'Job Customer', phone: '+971500000221' });
-    const driver = await owner.post('/api/v1/drivers').send({
+    const vehicle = await owner.post(`/api/v1/customers/${customer.body.data.id}/vehicles`).send({ plate: 'D 50001' });
+    expectStatus(vehicle, 201);
+    const driver = await owner.post('/api/v1/drivers').set('Idempotency-Key', `drv-${Date.now()}-${Math.random().toString(16).slice(2)}`).send({
       name: 'Job Driver',
       email: 'driver@jobs-b.test',
       password: PASSWORD,
       phone: '+971500000222'
     });
+    await assignAlwaysOpenShift(owner, [driver.body.data.employeeId]);
     const worker = await login('driver@jobs-b.test', 'jobs-b');
-    expectStatus(await worker.post('/api/v1/driver/check-in').send({}), 201);
+    expectStatus(await checkInWithSelfie(worker), 201);
     const service = await owner.post('/api/v1/services').send({
       serviceTypeId: tyre.id,
       customerId: customer.body.data.id,
+      customerVehicleId: vehicle.body.data.id,
       location: { address: 'Test Road', lat: 25.2, lng: 55.27 }
     });
     expectStatus(service, 201);
     const submitted = await owner.post(`/api/v1/services/${service.body.data.id}/submit`).send({ version: 0 });
     expectStatus(submitted, 200);
-    const assigned = await owner.post(`/api/v1/services/${service.body.data.id}/assign`).send({
+    const assigned = await owner.post(`/api/v1/services/${service.body.data.id}/assign`).set('Idempotency-Key', 'assign-jobs-b').send({
       driverId: driver.body.data.id,
       version: submitted.body.data.version
     });
     expectStatus(assigned, 200);
     const offerJob = await Job.findOne({ type: 'dispatch.offer_timeout', companyId });
     expect(offerJob).toBeTruthy();
-    await Job.updateOne({ _id: offerJob!._id }, { $set: { runAt: new Date(Date.now() - 1000) } });
+    // Move both clocks: an offer never expires before its own deadline, even if the job runs early.
+    const past = new Date(Date.now() - 1000);
+    await ServiceAssignment.collection.updateOne({ _id: new mongoose.Types.ObjectId(String(assigned.body.data.id)) }, { $set: { expiresAt: past } });
+    await Job.updateOne({ _id: offerJob!._id }, { $set: { runAt: past } });
     for (let i = 0; i < 10; i += 1) {
       const current = await Job.findById(offerJob!._id);
       if (current?.status === 'succeeded') break;
@@ -155,7 +163,7 @@ describe('background jobs administration', () => {
     const row = listed.body.data.find((item: { type: string }) => item.type === 'ledger.integrity');
     expect(row.result.ok).toBe(true);
 
-    const driver = await owner.post('/api/v1/drivers').send({
+    const driver = await owner.post('/api/v1/drivers').set('Idempotency-Key', `drv-${Date.now()}-${Math.random().toString(16).slice(2)}`).send({
       name: 'Track Driver',
       email: 'track@jobs-c.test',
       password: PASSWORD

@@ -77,7 +77,7 @@ describe('support access', () => {
     const customer = await owner.post('/api/v1/customers').send({ name: 'Support Customer', phone: '+971500000111' });
     expectStatus(customer, 201);
     await owner.post(`/api/v1/customers/${customer.body.data.id}/vehicles`).send({ plate: 'SUP-1', make: 'Toyota' });
-    const driver = await owner.post('/api/v1/drivers').send({
+    const driver = await owner.post('/api/v1/drivers').set('Idempotency-Key', `drv-${Date.now()}-${Math.random().toString(16).slice(2)}`).send({
       name: 'Support Driver',
       email: 'driver@support-b.test',
       password: PASSWORD,
@@ -167,7 +167,7 @@ describe('support access', () => {
       200
     );
     expectStatus(
-      await a.owner.post('/api/v1/drivers').send({
+      await a.owner.post('/api/v1/drivers').set('Idempotency-Key', `drv-${Date.now()}-${Math.random().toString(16).slice(2)}`).send({
         name: 'Dan Driver',
         email: 'dan@support-d.test',
         password: PASSWORD

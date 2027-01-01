@@ -11,31 +11,58 @@
       "bundleIdentifier": "com.vsp.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "VSP uses the camera for attendance selfies and required service photos.",
-        "NSLocationWhenInUseUsageDescription": "VSP uses location for attendance, dispatch, and job navigation.",
-        "NSPhotoLibraryUsageDescription": "VSP uses photos when a camera capture is unavailable."
+        "NSLocationWhenInUseUsageDescription": "VSP uses location for attendance, dispatch, job navigation, and active service tracking.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "VSP shares your location with dispatch while you are performing an active service, including when the app is in the background.",
+        "UIBackgroundModes": ["location"],
+        "NSPhotoLibraryUsageDescription": "VSP uses photos when a camera capture is unavailable.",
+        "NSMicrophoneUsageDescription": "VSP uses the microphone to record service voice notes."
       }
     },
     "android": {
       "package": "com.vsp.mobile",
       "softwareKeyboardLayoutMode": "resize",
-      "permissions": ["CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+      "permissions": ["CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_LOCATION", "POST_NOTIFICATIONS", "RECORD_AUDIO", "USE_FULL_SCREEN_INTENT", "VIBRATE"],
+      "config": {
+        "googleMaps": {
+          "apiKey": ""
+        }
+      }
     },
     "plugins": [
+      "./plugins/withIosSpaceSafeBundleScript",
+      "./plugins/withIosSceneLifecycle",
+      "./plugins/withVspIncomingOffer",
+      [
+        "expo-notifications",
+        {
+          "sounds": ["./assets/sounds/incoming_service.wav"]
+        }
+      ],
       "expo-router",
       "expo-secure-store",
+      "expo-sqlite",
+      "expo-audio",
+      "expo-video",
+      "expo-document-picker",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "VSP uses location for attendance, dispatch, and job navigation."
+          "locationWhenInUsePermission": "VSP uses location for attendance, dispatch, job navigation, and active service tracking.",
+          "locationAlwaysAndWhenInUsePermission": "VSP shares your location with dispatch while you are performing an active service, including when the app is in the background.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
+      "expo-background-task",
       [
         "expo-image-picker",
         {
           "photosPermission": "VSP uses photos when a camera capture is unavailable.",
           "cameraPermission": "VSP uses the camera for attendance selfies and required service photos."
         }
-      ]
+      ],
+      "./plugins/withLocationBackgroundOnly"
     ]
   }
 }

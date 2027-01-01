@@ -2,7 +2,15 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { api, clearTokens, deviceId, hasStoredSession, isAuthError, isNetworkError, onSessionEvent, saveTokens } from './api';
-import { clearAllPending } from './pending';
+import { readKv, writeKv } from './offline/cache';
+import { encryptionKeyAvailable, resetEncryptionKey } from './offline/crypto';
+import { openOfflineDb, recoverFromMigrationFailure, setOfflineScope } from './offline/db';
+import { mediaBytesUsed, MEDIA_CAP_BYTES } from './offline/files';
+import { migrateLegacyPending } from './offline/migrate-pending';
+import { confirmAndMaybePurge } from './offline/purge';
+import { resumeSyncAfterAuth, runSync } from './offline/sync';
+import { ensureTrackingRuntime, reconcileTracking, stopTracking } from './tracking/engine';
+import { reconcilePendingCompletes, setPendingScope } from './pending';
 import { queryClient } from './query';
 import type { Workspace } from './types';
 import { currencyFromWorkspace, type MoneyConfig } from './money';
@@ -38,16 +46,48 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState('');
 
   const applyWorkspace = useCallback((next: Workspace) => {
+    const userId = next.user.id;
+    const companyId = next.user.companyId ?? next.company?.id ?? null;
+    if (userId && companyId) {
+      setPendingScope({ userId, companyId });
+      setOfflineScope({ userId, companyId });
+    }
     setWorkspace(next);
     setStatus('ready');
     setStale(false);
     setMessage('');
     queryClient.setQueryData(['workspace'], next);
+    writeKv('workspace', next).catch(() => undefined);
+    if (userId && companyId) {
+      AsyncStorage.setItem('vsp_last_scope', JSON.stringify({ userId, companyId })).catch(() => undefined);
+      AsyncStorage.setItem(`vsp_workspace_cache:${companyId}:${userId}`, JSON.stringify(next)).catch(() => undefined);
+    }
+    AsyncStorage.removeItem('vsp_workspace_cache').catch(() => undefined);
+    migrateLegacyPending().catch(() => undefined);
+    reconcilePendingCompletes().catch(() => undefined);
+    if (next.hasDriverProfile) {
+      ensureTrackingRuntime().catch(() => undefined);
+      reconcileTracking().catch(() => undefined);
+    }
   }, []);
 
   const boot = useCallback(async () => {
+    try {
+      await openOfflineDb();
+    } catch {
+      await recoverFromMigrationFailure();
+    }
+    if (!(await encryptionKeyAvailable())) {
+      await resetEncryptionKey().catch(() => undefined);
+    }
+    const used = await mediaBytesUsed().catch(() => 0);
+    if (used > MEDIA_CAP_BYTES) {
+      setMessage('Local media storage is full. Sync pending work or remove files before capturing more.');
+    }
     const stored = await hasStoredSession();
     if (!stored) {
+      setPendingScope(null);
+      setOfflineScope(null);
       setWorkspace(null);
       setStatus('signedOut');
       setMessage('');
@@ -58,6 +98,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       if (isAuthError(error)) {
         await clearTokens();
+        setPendingScope(null);
+        setOfflineScope(null);
         queryClient.clear();
         setWorkspace(null);
         setStatus('signedOut');
@@ -65,6 +107,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (isNetworkError(error)) {
+        const lastScopeRaw = await AsyncStorage.getItem('vsp_last_scope');
+        const lastScope = lastScopeRaw ? JSON.parse(lastScopeRaw) as { userId: string; companyId: string } : null;
+        if (lastScope) {
+          setPendingScope(lastScope);
+          setOfflineScope(lastScope);
+        }
+        const cachedRaw = lastScope ? await AsyncStorage.getItem(`vsp_workspace_cache:${lastScope.companyId}:${lastScope.userId}`) : null;
+        const cached = workspace ?? (cachedRaw ? JSON.parse(cachedRaw) as Workspace : await readKv<Workspace>('workspace').catch(() => null));
+        if (cached) {
+          applyWorkspace(cached);
+          setStale(true);
+          setMessage('You are offline. Cached jobs are shown. Attendance and money posting stay online.');
+          return;
+        }
         setWorkspace(current => {
           setStatus(current ? 'ready' : 'offline');
           setStale(Boolean(current));
@@ -89,10 +145,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const net = NetInfo.addEventListener(state => {
       const connected = Boolean(state.isConnected && state.isInternetReachable !== false);
       setOnline(connected);
-      if (connected) boot().catch(() => undefined);
+      if (connected) {
+        resumeSyncAfterAuth();
+        runSync().catch(() => undefined);
+        boot().catch(() => undefined);
+      }
     });
+    const timer = setInterval(() => {
+      runSync().catch(() => undefined);
+    }, 30_000);
     const stop = onSessionEvent(event => {
       if (event === 'revoked') {
+        stopTracking({ flush: false }).catch(() => undefined);
+        setPendingScope(null);
+        setOfflineScope(null);
         queryClient.clear();
         setWorkspace(null);
         setStatus('signedOut');
@@ -102,6 +168,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       app.remove();
       net();
+      clearInterval(timer);
       stop();
     };
   }, [boot]);
@@ -127,18 +194,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await api('/auth/logout', { method: 'POST' });
+      const tracking = await api<{ trackingMode: string }>('/driver/tracking-state');
+      if (tracking.data.trackingMode === 'service') {
+        setMessage('Finish or wait for a manager to cancel the active service before signing out.');
+        return;
+      }
     } catch {
-      /* session may already be gone */
+      /* tracking-state may be unavailable; the API still blocks logout during a service */
     }
+    const decision = await confirmAndMaybePurge({ online });
+    if (decision === 'cancelled') return;
+    try {
+      await api('/auth/logout', { method: 'POST' });
+    } catch (error) {
+      if ((error as { status?: number }).status === 409) {
+        setMessage('Finish or wait for a manager to cancel the active service before signing out.');
+        return;
+      }
+    }
+    await stopTracking({ flush: false });
+    const push = await import('./push/register');
+    await push.unregisterThisPhone();
     await clearTokens();
-    await clearAllPending();
-    await AsyncStorage.multiRemove(['draft:create']);
+    setPendingScope(null);
+    setOfflineScope(null);
+    await AsyncStorage.multiRemove(['draft:create', 'vsp_workspace_cache']);
     queryClient.clear();
     setWorkspace(null);
     setStatus('signedOut');
-    setMessage('');
-  }, []);
+    setMessage(decision === 'kept' ? 'Signed out. Unsynced work stays on this device for this account.' : '');
+  }, [online]);
 
   const retry = useCallback(async () => {
     setStatus('booting');

@@ -4,6 +4,8 @@ import { createApp } from '../src/app';
 import { createPlatformUser } from '../src/modules/access/company-admin';
 import { accessRouteRegistry } from '../src/modules/access/access.routes';
 import { opsRouteRegistry } from '../src/modules/ops/ops.routes';
+import { notificationRouteRegistry } from '../src/modules/notifications/notifications.routes';
+import { announcementRouteRegistry } from '../src/modules/notifications/announcements.routes';
 import { drainOutbox } from '../src/core/outbox/relay';
 import { assertGrant, type CeilingActor, type CeilingRole } from '../src/modules/access/grant-ceiling';
 import { AppError } from '../src/core/errors';
@@ -169,6 +171,10 @@ describe('access and permissions (plan sections 8, 15, 22)', () => {
       200
     );
     expectStatus(await owner.patch('/api/v1/company/settings').send({ managerCreation: 'not_allowed' }), 200);
+    const karachi = await owner.patch('/api/v1/company/settings').send({ timezone: 'Asia/Karachi' });
+    expectStatus(karachi, 200);
+    expect(karachi.body.data.timezone).toBe('Asia/Karachi');
+    expectStatus(await owner.patch('/api/v1/company/settings').send({ timezone: 'Quetta' }), 400);
     await acceptInvite(owner, managerRole.id, 'mia@deleg.test', 'Mia Manager');
     const mia = await login('mia@deleg.test', 'deleg');
     const before = [...(await mia.get('/api/v1/auth/me')).body.data.permissions].sort();
@@ -273,7 +279,7 @@ describe('access and permissions (plan sections 8, 15, 22)', () => {
     const anon = await request(app).get('/api/v1/users');
     expectStatus(anon, 401);
 
-    for (const route of [...accessRouteRegistry, ...opsRouteRegistry]) {
+    for (const route of [...accessRouteRegistry, ...opsRouteRegistry, ...notificationRouteRegistry, ...announcementRouteRegistry]) {
       if (route.permission === 'public' || route.permission === 'authenticated') continue;
       const path = route.path.replaceAll(':id', '000000000000000000000001').replaceAll(':userId', '000000000000000000000001');
       const method = route.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete';

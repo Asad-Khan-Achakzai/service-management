@@ -12,7 +12,11 @@ export async function connectMongo(): Promise<typeof mongoose> {
     // Index changes are owned by the controlled identity migration, not API startup.
     autoIndex: false
   });
-  logger.info({ db: config.mongoDb }, 'mongo connected');
+  const connectedDb = mongoose.connection.name;
+  if (connectedDb !== config.mongoDb) {
+    throw new Error(`Connected database ${connectedDb} does not match MONGODB_DB`);
+  }
+  logger.info({ db: connectedDb }, 'mongo connected');
   return mongoose;
 }
 

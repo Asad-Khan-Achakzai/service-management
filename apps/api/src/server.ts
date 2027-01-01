@@ -2,11 +2,17 @@ import type { Server } from 'node:http';
 import { createApp } from './app';
 import { config } from './config/env';
 import { connectMongo, disconnectMongo } from './core/db/mongo';
+import { hub } from './core/realtime/hub';
 import { logger } from './core/logger';
 import { startOutboxRelay, stopOutboxRelay } from './core/outbox/relay';
+import { ensureJobIndexes } from './core/queue/work-queue';
 import { startScheduler, stopScheduler } from './core/queue/scheduler';
 import { startWorker, stopWorker } from './core/queue/worker';
 import { ensurePlatformSeed } from './modules/access/company-admin';
+import { ensureAttendanceIndexes, runAttendanceMigrations } from './modules/ops/attendance-migrate';
+import { ensureTrackingIndexes } from './modules/ops/tracking';
+import { runDocumentMigrations } from './modules/ops/documents-migrate';
+import { startNotificationRuntime, stopNotificationRuntime } from './modules/notifications/runtime';
 
 export interface RunningServer {
   server: Server;
@@ -16,10 +22,16 @@ export interface RunningServer {
 /** Connect the database, start background processing, and begin listening. */
 export async function start(): Promise<RunningServer> {
   await connectMongo();
+  await ensureJobIndexes();
   await ensurePlatformSeed(config.seedPlatformEmail, config.seedPlatformPassword);
+  await ensureAttendanceIndexes();
+  await ensureTrackingIndexes();
+  await runAttendanceMigrations();
+  await runDocumentMigrations();
 
   // Build the app first so module job handlers are registered before the worker polls.
   const app = createApp();
+  await startNotificationRuntime();
   startOutboxRelay();
   startWorker();
   startScheduler();
@@ -34,7 +46,11 @@ export async function start(): Promise<RunningServer> {
     stopScheduler();
     stopWorker();
     stopOutboxRelay();
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    stopNotificationRuntime();
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      hub.closeAll();
+    });
     await disconnectMongo();
   };
 

@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import type { ErrorCode } from '@vsp/shared';
 import { AppError, isDuplicateKeyError } from '../errors';
 import { logger } from '../logger';
+import { validationSummary } from './validation-messages';
 
 interface ErrorBody {
   error: {
@@ -33,8 +34,9 @@ export const errorMiddleware: ErrorRequestHandler = (err, req: Request, res: Res
   if (err instanceof ZodError) {
     status = 400;
     code = 'VALIDATION';
-    message = 'Request validation failed';
-    details = err.issues.map(i => ({ path: i.path.join('.'), message: i.message }));
+    const summary = validationSummary(err.issues);
+    message = summary.message;
+    details = summary.details;
   } else if (err instanceof AppError) {
     status = err.status;
     code = err.code;

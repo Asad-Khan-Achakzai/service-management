@@ -1,4 +1,4 @@
-import { NotificationsView } from '@views/access/QueuesView'
+import NotificationsView from '@views/notifications/NotificationsView'
 
 export default function Page() {
   return <NotificationsView />

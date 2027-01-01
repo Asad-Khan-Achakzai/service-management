@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { Text } from 'react-native';
 import { api } from '../../src/api';
 import { assignmentStateCopy } from '../../src/copy.js';
@@ -11,12 +11,15 @@ import { BootGate } from '../../src/screens/Gate';
 import { useSession } from '../../src/session';
 import { statusTone } from '../../src/status';
 import { type } from '../../src/theme';
-import type { ServiceJob } from '../../src/types';
+import type { Candidate, ServiceJob } from '../../src/types';
+import { useAppBack } from '../../src/navigation/useAppBack';
 import { Button, Card, ErrorState, Header, LoadingState, MoneyText, Screen, StatusBadge, TextField } from '../../src/ui';
+import { IntakeAttachmentList, NotesView } from '../../src/notes/NotesView';
 
 export default function ServiceDetailRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const session = useSession();
+  const goBack = useAppBack();
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const detail = useQuery({
@@ -26,6 +29,14 @@ export default function ServiceDetailRoute() {
   });
   const row = detail.data;
   const latest = row?.assignments?.[row.assignments.length - 1];
+  const recs = useQuery({
+    queryKey: keys.recommendations(id ?? ''),
+    enabled: Boolean(id && row?.status === 'pending_assignment' && session.workspace?.capabilities.assign),
+    queryFn: async () => {
+      const result = await api<Candidate[]>(`/services/${id}/recommendations`);
+      return Array.isArray(result.data) ? result.data : [];
+    }
+  });
 
   async function verify() {
     if (!row) return;
@@ -43,6 +54,25 @@ export default function ServiceDetailRoute() {
       await queryClient.invalidateQueries({ queryKey: keys.service(row.id) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verify result is not confirmed.');
+    }
+  }
+
+  async function offer(driverId: string) {
+    if (!row) return;
+    setError('');
+    try {
+      const existing = await getPending('assign', row.id);
+      const operation = existing ?? beginOperation({
+        kind: 'assign',
+        path: `/services/${row.id}/assign`,
+        method: 'POST',
+        serviceId: row.id,
+        body: { driverId, version: row.version }
+      });
+      await sendPending(operation);
+      await queryClient.invalidateQueries({ queryKey: keys.service(row.id) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Assignment result is not confirmed.');
     }
   }
 
@@ -64,7 +94,7 @@ export default function ServiceDetailRoute() {
   return (
     <BootGate>
       <Screen>
-        <Header title={row?.reference ?? 'Service'} onBack={() => router.back()} />
+        <Header title={row?.title || row?.reference || 'Service'} subtitle={row?.title ? row.reference : undefined} onBack={goBack} />
         {detail.isLoading ? <LoadingState /> : null}
         {detail.error ? <ErrorState message={detail.error instanceof Error ? detail.error.message : 'Service not found'} onRetry={() => detail.refetch()} /> : null}
         {row ? (
@@ -73,11 +103,34 @@ export default function ServiceDetailRoute() {
             <Card>
               <Text style={type.section}>Customer</Text>
               <Text style={type.body}>{row.customer?.name || 'No customer'}</Text>
+              <Text style={type.meta}>{row.contactPhone?.raw || row.contactPhone?.normalized || row.customer?.phones?.[0]?.raw || 'No customer phone number'}</Text>
               <Text style={type.meta}>{row.vehicle ? `${row.vehicle.plate} · ${row.vehicle.make ?? ''} ${row.vehicle.model ?? ''}` : 'No vehicle'}</Text>
               <Text style={type.meta}>{row.location?.address || 'No pickup address'}</Text>
-              {row.destination?.address ? <Text style={type.meta}>Destination: {row.destination.address}</Text> : null}
-              {row.notes ? <Text style={type.body}>{row.notes}</Text> : null}
+              {row.location?.coordinates?.length === 2 ? <Text style={type.meta}>{row.location.coordinates[1]}, {row.location.coordinates[0]}</Text> : null}
+              {row.destination?.address || row.destination?.coordinates?.length === 2 ? (
+                <Text style={type.meta}>
+                  Destination: {row.destination?.address || 'Pin set'}
+                  {row.destination?.coordinates?.length === 2 ? ` · ${row.destination.coordinates[1]}, ${row.destination.coordinates[0]}` : ''}
+                </Text>
+              ) : null}
             </Card>
+            <NotesView notes={row.notes} notesFormat={row.notesFormat} />
+            <IntakeAttachmentList attachments={row.intakeAttachments} />
+            <IntakeAttachmentList attachments={row.completionAttachments} title="Completion photos" />
+            {row.status === 'pending_assignment' && session.workspace?.capabilities.assign ? (
+              <Card>
+                <Text style={type.section}>Offer a driver</Text>
+                <Text style={type.meta}>This job is awaiting assignment. Sending an offer does not mean the driver has accepted.</Text>
+                {(recs.data ?? []).map(driver => (
+                  <Button
+                    key={driver.id}
+                    label={driver.eligible ? `Offer ${driver.name || driver.id}` : `${driver.name || driver.id} · ${driver.excludedReason}`}
+                    disabled={!session.online || driver.eligible === false}
+                    onPress={() => offer(driver.id)}
+                  />
+                ))}
+              </Card>
+            ) : null}
             <Card>
               <MoneyText label="Total" minor={row.pricing?.netMinor} money={session.money} />
               <MoneyText label="Collected" minor={collectedMinor(row)} money={session.money} />

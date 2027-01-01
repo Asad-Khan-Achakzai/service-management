@@ -1,23 +1,53 @@
 import { Tabs } from 'expo-router';
-import { colors, touch } from '../../src/theme';
+import { Briefcase, Home, Menu } from 'lucide-react-native';
+import { CurvedTabBar } from '../../src/navigation/CurvedTabBar';
 import { BootGate } from '../../src/screens/Gate';
+import { colors } from '../../src/theme';
 
 export default function DriverLayout() {
   return (
     <BootGate>
       <Tabs
+        tabBar={(props) => <CurvedTabBar {...props} />}
         screenOptions={{
           headerShown: false,
+          tabBarHideOnKeyboard: true,
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.muted,
-          tabBarStyle: { minHeight: touch + 8, backgroundColor: colors.card, borderTopColor: colors.border },
-          tabBarLabelStyle: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
-          tabBarIconStyle: { display: 'none' }
+          tabBarBackground: () => null,
+          sceneStyle: { backgroundColor: colors.background },
+          tabBarStyle: {
+            backgroundColor: 'transparent',
+            borderTopWidth: 0,
+            borderTopColor: 'transparent',
+            elevation: 0,
+            shadowOpacity: 0,
+            shadowColor: 'transparent',
+            overflow: 'visible'
+          }
         }}
       >
-        <Tabs.Screen name="index" options={{ title: 'Home' }} />
-        <Tabs.Screen name="jobs" options={{ title: 'Jobs' }} />
-        <Tabs.Screen name="more" options={{ title: 'More' }} />
+        <Tabs.Screen
+          name="index"
+          options={{
+            title: 'Home',
+            tabBarIcon: ({ color, size }) => <Home color={color} size={size ?? 22} />
+          }}
+        />
+        <Tabs.Screen
+          name="jobs"
+          options={{
+            title: 'Jobs',
+            tabBarIcon: ({ color, size }) => <Briefcase color={color} size={size ?? 22} />
+          }}
+        />
+        <Tabs.Screen
+          name="more"
+          options={{
+            title: 'More',
+            tabBarIcon: ({ color, size }) => <Menu color={color} size={size ?? 22} />
+          }}
+        />
       </Tabs>
     </BootGate>
   );

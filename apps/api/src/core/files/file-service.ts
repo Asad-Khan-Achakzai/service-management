@@ -1,5 +1,6 @@
 import type { ClientSession } from 'mongoose';
 import { requireTenantContext } from '../db/tenant-context';
+import { logger } from '../logger';
 import { Attachment, type AttachmentDoc } from './attachment.model';
 import { checksumOf, newStorageKey, storage } from './storage';
 
@@ -22,22 +23,29 @@ export async function saveUpload(input: UploadInput, session?: ClientSession): P
   const storageKey = newStorageKey(String(ctx.companyId), category);
   await storage.put(storageKey, input.data);
 
-  const docs = await Attachment.create(
-    [
-      {
-        companyId: ctx.companyId,
-        storageKey,
-        mime: input.mime,
-        size: input.data.byteLength,
-        checksum: checksumOf(input.data),
-        uploadedBy: input.uploadedBy,
-        ownerType: null,
-        ownerId: null,
-        category,
-        sensitive: input.sensitive ?? false
-      }
-    ] as any,
-    session ? { session } : undefined
-  );
-  return (docs[0] as any).toObject() as AttachmentDoc & { _id: unknown };
+  try {
+    const docs = await Attachment.create(
+      [
+        {
+          companyId: ctx.companyId,
+          storageKey,
+          mime: input.mime,
+          size: input.data.byteLength,
+          checksum: checksumOf(input.data),
+          uploadedBy: input.uploadedBy,
+          ownerType: null,
+          ownerId: null,
+          category,
+          sensitive: input.sensitive ?? false
+        }
+      ] as any,
+      session ? { session } : undefined
+    );
+    return (docs[0] as any).toObject() as AttachmentDoc & { _id: unknown };
+  } catch (err) {
+    await storage.delete(storageKey).catch(deleteErr => {
+      logger.warn({ err: deleteErr, storageKey }, 'failed to roll back uploaded object');
+    });
+    throw err;
+  }
 }

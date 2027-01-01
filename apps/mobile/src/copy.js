@@ -3,6 +3,10 @@ export function assignmentCopy(result, driverName) {
   if (result === 'queued') return 'Service created and awaiting assignment.';
   if (result === 'draft') return 'Draft saved.';
   if (result === 'driver_unavailable') return 'Service created, but the selected driver is no longer available. The job is waiting in Dispatch.';
+  if (result === 'local_draft') return 'Draft saved on this device.';
+  if (result === 'queued_offline') return 'Create is waiting to sync. The service is not confirmed yet.';
+  if (result === 'offline_assign') return 'Assignment needs a connection. Save a draft or create without assigning when you are back online.';
+  if (result === 'stale_pending') return 'A previous create is still pending. Retry that request or discard it before submitting changes.';
   return 'Result not confirmed. Checking the server.';
 }
 

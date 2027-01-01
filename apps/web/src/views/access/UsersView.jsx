@@ -8,6 +8,7 @@ import Grid from '@mui/material/Grid'
 import MenuItem from '@mui/material/MenuItem'
 import Typography from '@mui/material/Typography'
 
+import PasswordField from '@components/PasswordField'
 import CustomTextField from '@core/components/mui/TextField'
 import { api } from '@/libs/apiClient'
 import { useSession } from '@/contexts/SessionContext'
@@ -24,6 +25,8 @@ import {
   useClientTable,
   useDebouncedValue
 } from '@views/shared/ListChrome'
+import { EmployeeAvatar, EmployeePhotoEditor } from '@views/shared/EmployeeAvatar'
+import { applyPendingPhoto, PendingPhotoField } from '@views/shared/PendingMedia'
 
 function statusColor(status) {
   if (status === 'active') return 'success'
@@ -45,6 +48,7 @@ export default function UsersView() {
   const [invite, setInvite] = useState({ name: '', email: '', roleId: '' })
   const [editItem, setEditItem] = useState(null)
   const [editForm, setEditForm] = useState({ name: '', email: '', phone: '', currentPassword: '' })
+  const [photo, setPhoto] = useState({ file: null, remove: false })
   const [viewId, setViewId] = useState(null)
   const [roleId, setRoleId] = useState('')
   const [password, setPassword] = useState('')
@@ -76,6 +80,19 @@ export default function UsersView() {
         name: editForm.name.trim(),
         phone: editForm.phone.trim() || null
       })
+
+      if (editItem.employeeId && (photo.file || photo.remove)) {
+        await applyPendingPhoto({
+          file: photo.file,
+          remove: photo.remove,
+          existingId: editItem.photoAttachmentId || null,
+          category: 'profile',
+          savePath: `/employees/${editItem.employeeId}/photo`,
+          deletePath: `/employees/${editItem.employeeId}/photo`,
+          square: true
+        })
+      }
+
       const nextEmail = editForm.email.trim()
 
       if (nextEmail && nextEmail.toLowerCase() !== (editItem.email || '').toLowerCase()) {
@@ -139,6 +156,7 @@ export default function UsersView() {
 
   const openEdit = item => {
     setEditItem(item)
+    setPhoto({ file: null, remove: false })
     setEditForm({ name: item.name || '', email: item.email || '', phone: item.phone || '', currentPassword: '' })
     save.reset()
   }
@@ -166,7 +184,7 @@ export default function UsersView() {
           empty='No users'
           rows={table.pageRows}
           columns={[
-            { key: 'name', label: 'Name', render: row => <Typography fontWeight={500} color='text.primary'>{row.name}</Typography> },
+            { key: 'name', label: 'Name', render: row => <span className='flex items-center gap-2'><EmployeeAvatar name={row.name} photoAttachmentId={row.photoAttachmentId} /><Typography fontWeight={500} color='text.primary'>{row.name}</Typography></span> },
             { key: 'email', label: 'Email', render: row => row.pendingEmail ? `${row.email || '—'} → ${row.pendingEmail}` : (row.email || '—') },
             { key: 'role', label: 'Role', render: row => roleName(row.roleId) },
             { key: 'status', label: 'Status', render: row => <StatusChip label={row.status} color={statusColor(row.status)} /> },
@@ -221,9 +239,8 @@ export default function UsersView() {
         <Grid size={{ xs: 12 }}><CustomTextField label='Email' fullWidth value={editForm.email} onChange={event => setEditForm({ ...editForm, email: event.target.value })} /></Grid>
         {editForm.email.trim().toLowerCase() !== (editItem?.email || '').toLowerCase() ? (
           <Grid size={{ xs: 12 }}>
-            <CustomTextField
+            <PasswordField
               label='Current password of this account'
-              type='password'
               fullWidth
               value={editForm.currentPassword}
               onChange={event => setEditForm({ ...editForm, currentPassword: event.target.value })}
@@ -231,6 +248,25 @@ export default function UsersView() {
           </Grid>
         ) : null}
         <Grid size={{ xs: 12 }}><CustomTextField label='Phone' fullWidth value={editForm.phone} onChange={event => setEditForm({ ...editForm, phone: event.target.value })} /></Grid>
+        {editItem?.employeeId ? (
+          <Grid size={{ xs: 12 }}>
+            <PendingPhotoField
+              label='Profile photo'
+              name={editForm.name}
+              existingId={editItem.photoAttachmentId}
+              file={photo.file}
+              removeExisting={photo.remove}
+              onFile={file => setPhoto({ file, remove: false })}
+              onClear={() => setPhoto({ file: null, remove: Boolean(editItem.photoAttachmentId) })}
+              variant='avatar'
+              disabled={save.isPending}
+            />
+          </Grid>
+        ) : (
+          <Grid size={{ xs: 12 }}>
+            <Typography color='text.secondary'>Profile photos are stored on the linked employee record.</Typography>
+          </Grid>
+        )}
         <Grid size={{ xs: 12 }}>
           <Typography color='text.secondary'>Changing the email sends a verification message. The current address stays active until the new one is confirmed.</Typography>
         </Grid>
@@ -248,6 +284,22 @@ export default function UsersView() {
       >
         {detail.data?.data ? (
           <>
+            <Grid size={{ xs: 12 }}>
+              {detail.data.data.employeeId ? (
+                <EmployeePhotoEditor
+                  employeeId={detail.data.data.employeeId}
+                  name={detail.data.data.name}
+                  photoAttachmentId={detail.data.data.photoAttachmentId}
+                  canEdit={permissions.has('employees.manage') || session?.user?.id === detail.data.data.id}
+                  onChanged={() => {
+                    queryClient.invalidateQueries({ queryKey: ['users'] })
+                    queryClient.invalidateQueries({ queryKey: ['user', viewId] })
+                  }}
+                />
+              ) : (
+                <EmployeeAvatar name={detail.data.data.name} photoAttachmentId={null} size={64} />
+              )}
+            </Grid>
             <DetailItem label='Name' value={detail.data.data.name} />
             <DetailItem label='Email' value={detail.data.data.email} />
             {detail.data.data.pendingEmail ? <DetailItem label='Pending email' value={detail.data.data.pendingEmail} /> : null}
@@ -283,7 +335,7 @@ export default function UsersView() {
             {canManage ? (
               <>
                 <Grid size={{ xs: 12, sm: 8 }}>
-                  <CustomTextField fullWidth type='password' label='New password' value={password} onChange={event => setPassword(event.target.value)} />
+                  <PasswordField fullWidth label='New password' value={password} onChange={event => setPassword(event.target.value)} />
                 </Grid>
                 <Grid size={{ xs: 12, sm: 4 }} className='flex items-end'>
                   <Button variant='outlined' disabled={password.length < 10 || resetPassword.isPending} onClick={() => resetPassword.mutate()}>Set password</Button>

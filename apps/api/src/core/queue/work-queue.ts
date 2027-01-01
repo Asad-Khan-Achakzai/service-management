@@ -21,6 +21,17 @@ export interface EnqueueInput {
  */
 const indexesReady = Job.init();
 
+/**
+ * Finish job collection/index setup before any transaction enqueues a job.
+ * Tests reconnect to a fresh database per file, so this rebuilds indexes on the
+ * current connection instead of trusting the first `Job.init()` result.
+ */
+export async function ensureJobIndexes(): Promise<void> {
+  await indexesReady.catch(() => undefined);
+  await Job.createCollection();
+  await Job.ensureIndexes();
+}
+
 export async function enqueueJob(input: EnqueueInput, session?: ClientSession): Promise<void> {
   await indexesReady;
   const doc: Partial<JobDoc> = {
@@ -72,6 +83,11 @@ export async function claimJob(leaseMs = config.queueLeaseMs): Promise<(JobDoc &
     },
     { sort: { runAt: 1, _id: 1 }, new: true }
   );
+  if (claimed && claimed.attempts > claimed.maxAttempts) {
+    // Its worker crashed on every allowed attempt, so `failJob` never ran. Stop repeating the crash.
+    await Job.updateOne({ _id: claimed._id, lockedBy: CLAIMER_ID }, { $set: { status: 'dead', lastError: claimed.lastError ?? 'The worker stopped during every attempt', lockedBy: null, lockedUntil: null, finishedAt: now } });
+    return claimJob(leaseMs);
+  }
   return claimed as (JobDoc & { _id: unknown }) | null;
 }
 

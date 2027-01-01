@@ -1,40 +1,12 @@
 import type { ClientSession, Types } from 'mongoose';
 import { isDuplicateKeyError } from '../../core/errors';
 import { runAsSystem } from '../../core/db/tenant-context';
-import { writeOutbox } from '../../core/outbox/outbox';
 import { registerDurableConsumer } from '../../core/outbox/relay';
 import { logger } from '../../core/logger';
 import { registerJobHandler } from '../../core/queue/worker';
 import { enqueueJob } from '../../core/queue/work-queue';
+import { publishNotification, type PublishInput } from '../notifications/publish';
 import { Notification, Role, User } from './models';
-
-export interface NotificationInput {
-  companyId: Types.ObjectId;
-  userIds: Types.ObjectId[];
-  type: string;
-  title: string;
-  body: string;
-  link?: string;
-}
-
-/** Queue an in-app notification inside the business transaction. The consumer writes it after commit. */
-export async function queueNotification(session: ClientSession, input: NotificationInput): Promise<void> {
-  if (input.userIds.length === 0) return;
-  await writeOutbox(session, [
-    {
-      companyId: input.companyId,
-      type: 'access.notification',
-      payload: {
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        link: input.link ?? null,
-        userIds: input.userIds.map(id => String(id))
-      },
-      audience: { userIds: input.userIds.map(id => String(id)) }
-    }
-  ]);
-}
 
 export async function ownerUserIds(companyId: Types.ObjectId, session?: ClientSession): Promise<Types.ObjectId[]> {
   const roleQuery = Role.findOne({ isOwnerRole: true });
@@ -47,13 +19,9 @@ export async function ownerUserIds(companyId: Types.ObjectId, session?: ClientSe
   return users.map(user => user._id as Types.ObjectId);
 }
 
-export async function notifyOwners(
-  session: ClientSession,
-  companyId: Types.ObjectId,
-  notice: Omit<NotificationInput, 'companyId' | 'userIds'>
-): Promise<void> {
-  const userIds = await ownerUserIds(companyId, session);
-  await queueNotification(session, { companyId, userIds, ...notice });
+/** Notify the Company Admins, except the one who performed the action. */
+export async function notifyOwners(session: ClientSession, companyId: Types.ObjectId, notice: Omit<PublishInput, 'userIds'>): Promise<void> {
+  await publishNotification(session, { ...notice, userIds: await ownerUserIds(companyId, session) });
 }
 
 export interface EmailInput {
@@ -82,6 +50,7 @@ export function registerAccessRuntime(): void {
   if (registered) return;
   registered = true;
 
+  // Events written before the notification catalog existed. New code uses `publishNotification`.
   registerDurableConsumer('access.notification', async event => {
     const payload = (event.payload ?? {}) as {
       type?: string;

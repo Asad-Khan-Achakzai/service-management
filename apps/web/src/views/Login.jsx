@@ -10,8 +10,6 @@ import { useRouter } from 'next/navigation'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import { styled, useTheme } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
-import IconButton from '@mui/material/IconButton'
-import InputAdornment from '@mui/material/InputAdornment'
 import Button from '@mui/material/Button'
 import Alert from '@mui/material/Alert'
 
@@ -21,6 +19,7 @@ import classnames from 'classnames'
 // Component Imports
 import Link from '@components/Link'
 import Logo from '@components/layout/shared/Logo'
+import PasswordField from '@components/PasswordField'
 import CustomTextField from '@core/components/mui/TextField'
 import { api } from '@/libs/apiClient'
 
@@ -56,7 +55,6 @@ const MaskImg = styled('img')({
 })
 
 const LoginV2 = ({ mode }) => {
-  const [isPasswordShown, setIsPasswordShown] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -83,8 +81,6 @@ const LoginV2 = ({ mode }) => {
     borderedLightIllustration,
     borderedDarkIllustration
   )
-
-  const handleClickShowPassword = () => setIsPasswordShown(show => !show)
 
   return (
     <div className='flex bs-full justify-center'>
@@ -141,25 +137,13 @@ const LoginV2 = ({ mode }) => {
               value={email}
               onChange={event => setEmail(event.target.value)}
             />
-            <CustomTextField
+            <PasswordField
               fullWidth
               label='Password'
               placeholder='············'
               id='outlined-adornment-password'
-              type={isPasswordShown ? 'text' : 'password'}
               value={password}
               onChange={event => setPassword(event.target.value)}
-              slotProps={{
-                input: {
-                  endAdornment: (
-                    <InputAdornment position='end'>
-                      <IconButton edge='end' onClick={handleClickShowPassword} onMouseDown={e => e.preventDefault()}>
-                        <i className={isPasswordShown ? 'tabler-eye-off' : 'tabler-eye'} />
-                      </IconButton>
-                    </InputAdornment>
-                  )
-                }
-              }}
             />
             <div className='flex justify-end'>
               <Typography className='text-end' color='primary.main' component={Link} href='/forgot-password'>

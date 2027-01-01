@@ -48,6 +48,8 @@ export const PERMISSIONS = {
 
   // --- Workforce ---
   'employees.manage': { class: 'delegable', sensitive: true, description: 'Manage employees' },
+  'documents.view': { class: 'delegable', sensitive: true, description: 'View identity, licence, and fleet documents' },
+  'documents.manage': { class: 'delegable', sensitive: true, description: 'Upload and remove identity, licence, and fleet documents' },
   'compensation.manage': { class: 'delegable', sensitive: true, description: 'Manage compensation agreements' },
   'schedules.manage': { class: 'delegable', description: 'Manage shifts and rosters' },
   'attendance.view': { class: 'delegable', description: 'View attendance' },
@@ -60,6 +62,7 @@ export const PERMISSIONS = {
   'catalogue.manage': { class: 'delegable', description: 'Manage service categories and types' },
 
   // --- Services and dispatch ---
+  'services.view': { class: 'delegable', description: 'View services' },
   'services.create': { class: 'delegable', description: 'Create services' },
   'services.edit': { class: 'delegable', description: 'Edit services' },
   'services.cancel': { class: 'delegable', description: 'Cancel services' },
@@ -93,7 +96,10 @@ export const PERMISSIONS = {
   // --- Expenses ---
   'expenses.create': { class: 'delegable', description: 'Create expenses' },
   'expenses.approve': { class: 'delegable', description: 'Approve expenses' },
-  'expenses.post': { class: 'delegable', sensitive: true, description: 'Post expenses to the ledger' }
+  'expenses.post': { class: 'delegable', sensitive: true, description: 'Post expenses to the ledger' },
+
+  // --- Notifications ---
+  'announcements.manage': { class: 'delegable', description: 'Publish and withdraw company announcements' }
 } as const satisfies Record<string, PermissionMeta>;
 
 export type PermissionKey = keyof typeof PERMISSIONS;

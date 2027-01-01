@@ -6,11 +6,16 @@ import { withTransaction } from '../../core/db/transaction';
 import { runWithTenant } from '../../core/db/tenant-context';
 import { writeAudit } from '../../core/audit/audit';
 import { Company, Invitation, RefreshToken, Role, Session, SupportAccess, User, type CompanyDoc, type UserDoc } from './models';
+import { Employee } from '../ops/models';
 import type { Principal, PublicUser, SessionView } from './principal';
 import { assertPasswordPolicy, dummyPasswordHash, hashPassword, hashSecret, newSecret, verifyPassword } from './crypto';
 import { normalizeEmail, normalizePhone } from './phone';
 import { queueEmail } from './notifications';
 import { devOnly, rateLimit } from '../../core/auth/http';
+import { revokeOrphanDevices } from '../notifications/devices';
+import { notifyAccountSecurity } from '../notifications/business-events';
+import { endStreams } from './access-events';
+import { revokeAllUserAuth, revokeCurrentSessionAuth, revokeRefreshTokens } from './session-revoke';
 
 const INVALID = 'Invalid credentials';
 const RESET_TTL_MS = 60 * 60 * 1000;
@@ -32,11 +37,13 @@ export function publicUser(user: UserDoc & { _id: unknown }): PublicUser {
 
 /** View keys so the support session can open company screens. Writes are still rejected by the API. */
 export const SUPPORT_VIEW_PERMISSIONS = [
+  'services.view',
   'services.create',
   'dispatch.assign',
   'customers.manage',
   'catalogue.manage',
   'employees.manage',
+  'documents.view',
   'attendance.view',
   'tracking.view',
   'fleet.manage',
@@ -58,7 +65,9 @@ export async function sessionView(user: UserDoc & { _id: unknown }, support: Ses
       assignableRoles: [],
       company: support ? await companyView(support.companyId) : null,
       support,
-      pendingChallenge: null
+      pendingChallenge: null,
+      employeeId: null,
+      photoAttachmentId: null
     };
   }
 
@@ -69,13 +78,16 @@ export async function sessionView(user: UserDoc & { _id: unknown }, support: Ses
     const roles = await Role.find({ _id: { $in: role.assignableRoleIds } }).select('name rank');
     assignableRoles = roles.map(item => ({ id: String(item._id), name: item.name, rank: item.rank }));
   }
+  const employee = user.employeeId ? await Employee.findById(user.employeeId).select('photoAttachmentId') : null;
   return {
     user: publicUser(user),
     permissions: role?.permissionKeys ?? [],
     assignableRoles,
     company: company ? companyJson(company, String(company._id)) : null,
     support: null,
-    pendingChallenge: null
+    pendingChallenge: null,
+    employeeId: user.employeeId ? String(user.employeeId) : null,
+    photoAttachmentId: employee?.photoAttachmentId ? String(employee.photoAttachmentId) : null
   };
 }
 
@@ -89,7 +101,8 @@ function companyJson(company: CompanyDoc & { _id?: unknown }, id: string): NonNu
     timezone: company.timezone,
     status: company.status,
     settings: company.settings,
-    modules: company.modules ?? {}
+    modules: company.modules ?? {},
+    logoAttachmentId: company.logoAttachmentId ? String(company.logoAttachmentId) : null
   };
 }
 
@@ -174,7 +187,7 @@ export async function login(input: LoginInput, kind: 'browser' | 'access'): Prom
 }
 
 export async function logout(principal: Principal): Promise<void> {
-  await Session.updateOne({ _id: principal.sessionId }, { $set: { revokedAt: new Date() } });
+  await revokeCurrentSessionAuth(principal.userId, principal.sessionId);
 }
 
 export async function me(principal: Principal): Promise<SessionView> {
@@ -221,7 +234,9 @@ export async function rotateRefreshToken(refreshToken: string, deviceId: string)
     await RefreshToken.updateMany({ familyId: existing.familyId }, { $set: { revokedAt: new Date() } });
     if (existing.accessSessionId) {
       await Session.updateMany({ userId: existing.userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+      endStreams({ userId: existing.userId });
     }
+    await revokeOrphanDevices(existing.userId);
     throw new AppError('UNAUTHENTICATED', INVALID);
   }
   if (existing.deviceId !== deviceId) throw new AppError('UNAUTHENTICATED', INVALID);
@@ -292,7 +307,23 @@ export async function resetPassword(token: string, password: string): Promise<vo
   user.passwordHash = await hashPassword(password);
   user.passwordReset = null;
   await user.save();
-  await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await revokeAllUserAuth(user._id);
+  if (user.companyId) {
+    await runWithTenant({ companyId: user.companyId, actor: { type: 'system', label: 'auth:password-reset' } }, async () => {
+      await withTransaction(session =>
+        notifyAccountSecurity(session, {
+          userId: String(user._id),
+          title: 'Password changed',
+          body: 'Your password was reset.',
+          dedupKey: `user:${String(user._id)}:password-reset:${Date.now()}`
+        })
+      );
+      if (user.employeeId) {
+        const { recordTrackingInterruptionForUser } = await import('../ops/tracking');
+        await recordTrackingInterruptionForUser(String(user._id), 'auth_expired');
+      }
+    });
+  }
 }
 
 export async function acceptInvitation(token: string, name: string, password: string): Promise<void> {
@@ -343,8 +374,24 @@ export async function changePassword(principal: Principal, current: string, next
   assertPasswordPolicy(next, user.email ?? undefined);
   user.passwordHash = await hashPassword(next);
   await user.save();
+  if (user.companyId) {
+    await runWithTenant(
+      { companyId: user.companyId, actor: { type: 'user', id: principal.userId, label: user.email || user.name } },
+      () =>
+        withTransaction(session =>
+          notifyAccountSecurity(session, {
+            userId: String(user._id),
+            actorId: principal.userId,
+            title: 'Password changed',
+            body: 'Your password was changed.',
+            dedupKey: `user:${String(user._id)}:password:${Date.now()}`
+          })
+        )
+    );
+  }
   await Session.updateMany(
     { userId: user._id, _id: { $ne: principal.sessionId }, revokedAt: null },
     { $set: { revokedAt: new Date() } }
   );
+  await revokeRefreshTokens({ userId: user._id, exceptAccessSessionId: principal.sessionId });
 }

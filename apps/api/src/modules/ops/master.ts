@@ -1,14 +1,22 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { MAX_CUSTOM_FIELDS, priceService, type PricingMethod } from '@vsp/shared';
 import { AppError, isDuplicateKeyError } from '../../core/errors';
-import { requireTenantContext } from '../../core/db/tenant-context';
 import { withTransaction } from '../../core/db/transaction';
 import { writeAudit } from '../../core/audit/audit';
 import { formatReference, nextSeq } from '../../core/counters/counters';
 import { Role, User } from '../access/models';
-import { createAccount } from '../access/directory';
+import { notifyDriver } from '../notifications/business-events';
+import { requireTenantContext } from '../../core/db/tenant-context';
+import { provisionAccountInSession } from '../access/directory';
 import type { CeilingActor } from '../access/grant-ceiling';
+import { hashPassword } from '../access/crypto';
 import { normalizePhone } from '../access/phone';
+import {
+  assertDriverContactAvailable,
+  DUPLICATE_EMAIL_MESSAGE,
+  DUPLICATE_PHONE_MESSAGE,
+  normalizeContact
+} from './driver-identity';
 import {
   CompensationAgreement,
   Customer,
@@ -30,52 +38,96 @@ function companyId(): Types.ObjectId {
   return requireTenantContext().companyId;
 }
 
-export async function createEmployee(input: { name: string; phone?: string; email?: string; designation?: string; department?: string }): Promise<{ id: string; code: string; name: string }> {
-  const code = formatReference('EMP', await nextSeq(companyId(), 'employee'));
-  return withTransaction(async session => {
+export async function createEmployee(
+  input: { name: string; phone?: string; email?: string; designation?: string; department?: string; joiningDate?: string; leavingDate?: string },
+  session?: ClientSession,
+  assignedCode?: string
+): Promise<{ id: string; code: string; name: string }> {
+  const contact = normalizeContact(input);
+  await assertDriverContactAvailable(contact, {}, session);
+  const code = assignedCode ?? formatReference('EMP', await nextSeq(companyId(), 'employee'));
+  const write = async (active: ClientSession) => {
     const created = await Employee.create(
       [
         {
           code,
           name: input.name.trim(),
-          phone: input.phone ?? null,
-          phoneNormalized: input.phone ? normalizePhone(input.phone) : null,
-          email: input.email?.toLowerCase() ?? null,
+          phone: contact.phone,
+          phoneNormalized: contact.phoneNormalized,
+          email: contact.email,
           designation: input.designation ?? null,
           department: input.department ?? null,
+          joiningDate: input.joiningDate ? new Date(`${input.joiningDate}T00:00:00.000Z`) : null,
+          leavingDate: input.leavingDate ? new Date(`${input.leavingDate}T00:00:00.000Z`) : null,
           employmentStatus: 'active'
         }
       ] as any,
-      { session, ordered: true }
+      { session: active, ordered: true }
     );
     const employee = created[0] as { _id: Types.ObjectId };
-    await writeAudit(session, { action: 'employee.create', entityType: 'employee', entityId: String(employee._id), after: { code } });
+    await writeAudit(active, { action: 'employee.create', entityType: 'employee', entityId: String(employee._id), after: { code } });
     return { id: String(employee._id), code, name: input.name.trim() };
-  });
+  };
+  try {
+    return session ? await write(session) : await withTransaction(write);
+  } catch (err) {
+    if (isDuplicateKeyError(err)) throw new AppError('DUPLICATE', contact.phoneNormalized ? DUPLICATE_PHONE_MESSAGE : DUPLICATE_EMAIL_MESSAGE);
+    throw err;
+  }
 }
 
-export async function listEmployees(q?: string): Promise<unknown[]> {
-  const filter: Record<string, unknown> = {};
+export async function listEmployees(q?: string, page?: { paginated: boolean; limit: number; cursor?: string }): Promise<unknown[] | { items: unknown[]; nextCursor: string | null; hasMore: boolean }> {
+  const { cursorFilter, pageResult } = await import('../../core/http/list-query');
+  const filter: Record<string, unknown> = { ...cursorFilter(page?.cursor) };
   if (q) filter.name = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-  const rows = await Employee.find(filter).sort({ createdAt: -1 }).limit(100);
-  return rows.map(row => ({
+  const rows = await Employee.find(filter).sort({ createdAt: -1, _id: -1 }).limit(page?.paginated ? page.limit + 1 : 100);
+  const mapped = (page?.paginated ? pageResult(rows, page.limit).items : rows).map(row => ({
     id: String(row._id),
     code: row.code,
     name: row.name,
     phone: row.phone,
     email: row.email,
     designation: row.designation,
+    joiningDate: row.joiningDate ? row.joiningDate.toISOString().slice(0, 10) : null,
+    leavingDate: row.leavingDate ? row.leavingDate.toISOString().slice(0, 10) : null,
     employmentStatus: row.employmentStatus,
-    userId: row.userId ? String(row.userId) : null
+    userId: row.userId ? String(row.userId) : null,
+    photoAttachmentId: row.photoAttachmentId ? String(row.photoAttachmentId) : null
   }));
+  if (!page?.paginated) return mapped;
+  const paged = pageResult(rows, page.limit);
+  return { items: mapped, nextCursor: paged.nextCursor, hasMore: paged.hasMore };
 }
 
 export async function createDriver(
   actor: CeilingActor,
-  input: { name: string; phone?: string; email?: string; password?: string; licenceNumber?: string; licenceExpiry?: string; capabilityTags?: string[]; areaLabel?: string }
+  input: { name: string; phone?: string; email?: string; password?: string; licenceNumber?: string; licenceExpiry?: string; capabilityTags?: string[]; areaLabel?: string; joiningDate?: string; leavingDate?: string },
+  session?: ClientSession
 ): Promise<unknown> {
-  const employee = await createEmployee({ name: input.name, phone: input.phone, email: input.email, designation: 'Driver' });
-  const created = await withTransaction(async session => {
+  if (input.joiningDate && input.leavingDate && input.leavingDate < input.joiningDate) {
+    throw new AppError('VALIDATION', 'Leaving date cannot be before joining date');
+  }
+  const contact = normalizeContact(input);
+  const role = input.email ? await Role.findOne({ name: 'Driver', isSystemTemplate: true }) : null;
+  if (input.email && !role) throw new AppError('BUSINESS_RULE', 'The Driver role template is missing');
+  const passwordHash = input.password ? await hashPassword(input.password) : null;
+  const maxLiveServices = (await companyPolicies()).defaultMaxLiveServices;
+  const employeeCode = formatReference('EMP', await nextSeq(companyId(), 'employee'));
+
+  const write = async (active: ClientSession) => {
+    await assertDriverContactAvailable(contact, {}, active);
+    const employee = await createEmployee(
+      {
+        name: input.name,
+        phone: contact.phone ?? undefined,
+        email: contact.email ?? undefined,
+        designation: 'Driver',
+        joiningDate: input.joiningDate,
+        leavingDate: input.leavingDate
+      },
+      active,
+      employeeCode
+    );
     const profiles = await DriverProfile.create(
       [
         {
@@ -85,33 +137,53 @@ export async function createDriver(
           capabilityTags: input.capabilityTags ?? [],
           areaLabel: input.areaLabel ?? null,
           dispatchable: true,
-          maxLiveServices: 1,
+          maxLiveServices,
           liveServiceCount: 0
         }
       ] as any,
-      { session, ordered: true }
+      { session: active, ordered: true }
     );
     const profile = profiles[0] as { _id: Types.ObjectId };
-    await writeAudit(session, { action: 'driver.create', entityType: 'driver_profile', entityId: String(profile._id), after: { employeeId: employee.id } });
-    return { id: String(profile._id), employeeId: employee.id, code: employee.code, name: employee.name };
-  });
-  if (!input.email) return created;
-  const role = await Role.findOne({ name: 'Driver', isSystemTemplate: true });
-  if (!role) throw new AppError('BUSINESS_RULE', 'The Driver role template is missing');
-  const account = await createAccount(actor, { name: input.name, email: input.email, phone: input.phone, roleId: String(role._id), password: input.password });
-  if (account.user) {
-    await User.updateOne({ _id: account.user.id }, { $set: { employeeId: employee.id } });
-    await Employee.updateOne({ _id: employee.id }, { $set: { userId: account.user.id } });
+    await writeAudit(active, { action: 'driver.create', entityType: 'driver_profile', entityId: String(profile._id), after: { employeeId: employee.id } });
+    const created = { id: String(profile._id), employeeId: employee.id, code: employee.code, name: employee.name };
+    if (!input.email || !role) return created;
+    const account = await provisionAccountInSession(
+      actor,
+      {
+        name: input.name,
+        email: contact.email ?? undefined,
+        phone: contact.phone ?? undefined,
+        roleId: String(role._id),
+        password: input.password,
+        passwordHash
+      },
+      active
+    );
+    if (account.user) {
+      await User.updateOne({ _id: account.user.id }, { $set: { employeeId: employee.id } }, { session: active });
+      await Employee.updateOne({ _id: employee.id }, { $set: { userId: account.user.id } }, { session: active });
+    }
+    return { ...created, user: account.user, devToken: account.devToken ?? null };
+  };
+
+  try {
+    return session ? await write(session) : await withTransaction(write);
+  } catch (err) {
+    if (isDuplicateKeyError(err)) {
+      throw new AppError('DUPLICATE', contact.phoneNormalized ? DUPLICATE_PHONE_MESSAGE : DUPLICATE_EMAIL_MESSAGE);
+    }
+    throw err;
   }
-  return { ...created, user: account.user, devToken: account.devToken ?? null };
 }
 
-export async function listDrivers(includePay: boolean): Promise<unknown[]> {
-  const profiles = await DriverProfile.find({}).limit(100);
+export async function listDrivers(includePay: boolean, page?: { paginated: boolean; limit: number; cursor?: string }): Promise<unknown[] | { items: unknown[]; nextCursor: string | null; hasMore: boolean }> {
+  const { cursorFilter, pageResult } = await import('../../core/http/list-query');
+  const profiles = await DriverProfile.find({ ...cursorFilter(page?.cursor) }).sort({ createdAt: -1, _id: -1 }).limit(page?.paginated ? page.limit + 1 : 100);
   const employees = await Employee.find({ _id: { $in: profiles.map(profile => profile.employeeId) } });
   const byId = new Map(employees.map(employee => [String(employee._id), employee]));
   const agreements = includePay ? await CompensationAgreement.find({ employeeId: { $in: employees.map(employee => employee._id) } }) : [];
-  return profiles.map(profile => {
+  const source = page?.paginated ? pageResult(profiles, page.limit).items : profiles;
+  const mapped = source.map(profile => {
     const employee = byId.get(String(profile.employeeId));
     return {
       id: String(profile._id),
@@ -120,7 +192,11 @@ export async function listDrivers(includePay: boolean): Promise<unknown[]> {
       code: employee?.code,
       phone: employee?.phone ?? null,
       email: employee?.email ?? null,
+      userId: employee?.userId ? String(employee.userId) : null,
       employmentStatus: employee?.employmentStatus,
+      joiningDate: employee?.joiningDate ? employee.joiningDate.toISOString().slice(0, 10) : null,
+      leavingDate: employee?.leavingDate ? employee.leavingDate.toISOString().slice(0, 10) : null,
+      photoAttachmentId: employee?.photoAttachmentId ? String(employee.photoAttachmentId) : null,
       licenceNumber: profile.licenceNumber,
       licenceExpiry: profile.licenceExpiry,
       capabilityTags: profile.capabilityTags,
@@ -137,6 +213,9 @@ export async function listDrivers(includePay: boolean): Promise<unknown[]> {
         : {})
     };
   });
+  if (!page?.paginated) return mapped;
+  const paged = pageResult(profiles, page.limit);
+  return { items: mapped, nextCursor: paged.nextCursor, hasMore: paged.hasMore };
 }
 
 export async function getDriver(id: string, includePay: boolean): Promise<unknown> {
@@ -151,7 +230,11 @@ export async function getDriver(id: string, includePay: boolean): Promise<unknow
     code: employee?.code,
     phone: employee?.phone ?? null,
     email: employee?.email ?? null,
+    userId: employee?.userId ? String(employee.userId) : null,
     employmentStatus: employee?.employmentStatus,
+    joiningDate: employee?.joiningDate ? employee.joiningDate.toISOString().slice(0, 10) : null,
+    leavingDate: employee?.leavingDate ? employee.leavingDate.toISOString().slice(0, 10) : null,
+    photoAttachmentId: employee?.photoAttachmentId ? String(employee.photoAttachmentId) : null,
     licenceNumber: profile.licenceNumber,
     licenceExpiry: profile.licenceExpiry,
     capabilityTags: profile.capabilityTags,
@@ -169,30 +252,98 @@ export async function getDriver(id: string, includePay: boolean): Promise<unknow
 
 export async function updateDriver(
   id: string,
-  input: { name?: string; phone?: string | null; email?: string | null; licenceNumber?: string | null; areaLabel?: string | null }
+  input: { name?: string; phone?: string | null; email?: string | null; licenceNumber?: string | null; areaLabel?: string | null; joiningDate?: string | null; leavingDate?: string | null }
 ): Promise<unknown> {
   const profile = await DriverProfile.findById(id);
   if (!profile) throw AppError.notFound();
   const employee = await Employee.findById(profile.employeeId);
   if (!employee) throw AppError.notFound();
+  const linkedUser = employee.userId ? await User.findById(employee.userId) : null;
+  const nextContact = normalizeContact({
+    phone: input.phone !== undefined ? input.phone : employee.phone,
+    email: input.email !== undefined ? input.email : employee.email
+  });
+  if (input.email !== undefined && linkedUser) {
+    const currentEmail = employee.email ?? linkedUser.email ?? null;
+    if ((nextContact.email ?? null) !== (currentEmail ? currentEmail.toLowerCase() : null)) {
+      throw new AppError('VALIDATION', 'Login email changes require the verified email-change flow');
+    }
+  }
+  await assertDriverContactAvailable(nextContact, {
+    employeeId: String(employee._id),
+    userId: linkedUser ? String(linkedUser._id) : employee.userId ? String(employee.userId) : null
+  });
   if (input.name !== undefined) employee.name = input.name.trim();
   if (input.phone !== undefined) {
-    employee.phone = input.phone?.trim() ? input.phone.trim() : null;
-    employee.phoneNormalized = employee.phone ? normalizePhone(employee.phone) : null;
+    employee.phone = nextContact.phone;
+    employee.phoneNormalized = nextContact.phoneNormalized;
   }
-  if (input.email !== undefined) employee.email = input.email?.trim() ? input.email.trim().toLowerCase() : null;
+  if (input.email !== undefined) employee.email = nextContact.email;
+  if (input.joiningDate !== undefined) employee.joiningDate = input.joiningDate ? new Date(`${input.joiningDate}T00:00:00.000Z`) : null;
+  if (input.leavingDate !== undefined) employee.leavingDate = input.leavingDate ? new Date(`${input.leavingDate}T00:00:00.000Z`) : null;
+  if (employee.joiningDate && employee.leavingDate && employee.leavingDate < employee.joiningDate) throw new AppError('VALIDATION', 'Leaving date cannot be before joining date');
   if (input.licenceNumber !== undefined) profile.licenceNumber = input.licenceNumber?.trim() ? input.licenceNumber.trim() : null;
   if (input.areaLabel !== undefined) profile.areaLabel = input.areaLabel?.trim() ? input.areaLabel.trim() : null;
-  await employee.save();
-  await profile.save();
+  try {
+    await withTransaction(async session => {
+      await employee.save({ session });
+      await profile.save({ session });
+      if (linkedUser && (input.phone !== undefined || input.name !== undefined)) {
+        if (input.phone !== undefined) {
+          linkedUser.phone = nextContact.phone;
+          linkedUser.phoneNormalized = nextContact.phoneNormalized;
+        }
+        if (input.name !== undefined) linkedUser.name = input.name.trim();
+        await linkedUser.save({ session });
+      }
+    });
+  } catch (err) {
+    if (isDuplicateKeyError(err)) throw new AppError('DUPLICATE', input.phone !== undefined ? DUPLICATE_PHONE_MESSAGE : DUPLICATE_EMAIL_MESSAGE);
+    throw err;
+  }
   return getDriver(id, false);
 }
 
 export async function setDispatchable(id: string, dispatchable: boolean): Promise<unknown> {
   const profile = await DriverProfile.findByIdAndUpdate(id, { $set: { dispatchable } }, { new: true });
   if (!profile) throw AppError.notFound();
-  await Employee.updateOne({ _id: profile.employeeId }, { $set: { employmentStatus: dispatchable ? 'active' : 'suspended' } });
   return { id, dispatchable };
+}
+
+export async function setDriverCapacity(id: string, maxLiveServices: number): Promise<unknown> {
+  if (!Number.isInteger(maxLiveServices) || maxLiveServices < 1) throw new AppError('VALIDATION', 'Live service limit must be at least 1');
+  const profile = await DriverProfile.findByIdAndUpdate(id, { $set: { maxLiveServices } }, { new: true });
+  if (!profile) throw AppError.notFound();
+  return { id, maxLiveServices: profile.maxLiveServices };
+}
+
+export async function linkDriverUser(driverId: string, userId: string): Promise<unknown> {
+  const profile = await DriverProfile.findById(driverId);
+  if (!profile) throw AppError.notFound();
+  const employee = await Employee.findById(profile.employeeId);
+  const user = await User.findById(userId);
+  if (!employee || !user) throw AppError.notFound();
+  if (user.employeeId && String(user.employeeId) !== String(employee._id)) throw new AppError('CONFLICT', 'That login is already linked to another employee');
+  if (employee.userId && String(employee.userId) !== String(user._id)) throw new AppError('CONFLICT', 'That driver is already linked to another login');
+  const other = await User.findOne({ employeeId: employee._id, _id: { $ne: user._id } });
+  if (other) throw new AppError('CONFLICT', 'That employee is already linked to another login');
+  await withTransaction(async session => {
+    await User.updateOne({ _id: user._id }, { $set: { employeeId: employee._id } }, { session });
+    await Employee.updateOne({ _id: employee._id }, { $set: { userId: user._id } }, { session });
+  });
+  return { driverId, userId, employeeId: String(employee._id) };
+}
+
+export async function unlinkDriverUser(driverId: string): Promise<unknown> {
+  const profile = await DriverProfile.findById(driverId);
+  if (!profile) throw AppError.notFound();
+  const employee = await Employee.findById(profile.employeeId);
+  if (!employee) throw AppError.notFound();
+  await withTransaction(async session => {
+    if (employee.userId) await User.updateOne({ _id: employee.userId }, { $set: { employeeId: null } }, { session });
+    await Employee.updateOne({ _id: employee._id }, { $set: { userId: null } }, { session });
+  });
+  return { driverId, unlinked: true };
 }
 
 export async function addCompensation(input: { employeeId: string; type: string; basisPoints?: number; fixedMinor?: number; salaryMinor?: number; effectiveFrom: string }): Promise<unknown> {
@@ -247,14 +398,19 @@ export async function createCustomer(input: { name: string; phone?: string; emai
   return { id: String(created._id), name: created.name, phoneWarning: warning ? 'Another customer already uses this phone' : null };
 }
 
-export async function listCustomers(q?: string): Promise<unknown[]> {
-  const filter: Record<string, unknown> = {};
-  if (q) {
-    const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    filter.$or = [{ name: pattern }, { email: pattern }, { 'phones.raw': pattern }, { 'phones.normalized': pattern }, { address: pattern }];
-  }
-  const rows = await Customer.find(filter).sort({ createdAt: -1 }).limit(100);
-  return rows.map(publicCustomer);
+export async function listCustomers(q?: string, page?: { paginated: boolean; limit: number; cursor?: string }): Promise<unknown[] | { items: unknown[]; nextCursor: string | null; hasMore: boolean }> {
+  const { cursorFilter, pageResult, combineFilters } = await import('../../core/http/list-query');
+  const search = q
+    ? (() => {
+        const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        return { $or: [{ name: pattern }, { email: pattern }, { 'phones.raw': pattern }, { 'phones.normalized': pattern }, { address: pattern }] };
+      })()
+    : undefined;
+  const filter = combineFilters(cursorFilter(page?.cursor), search);
+  const rows = await Customer.find(filter).sort({ createdAt: -1, _id: -1 }).limit(page?.paginated ? page.limit + 1 : 100);
+  if (!page?.paginated) return rows.map(publicCustomer);
+  const paged = pageResult(rows, page.limit);
+  return { items: paged.items.map(publicCustomer), nextCursor: paged.nextCursor, hasMore: paged.hasMore };
 }
 
 export async function getCustomer(id: string): Promise<unknown> {
@@ -429,7 +585,7 @@ export async function listFleetVehicles(): Promise<unknown[]> {
   return rows.map(publicFleetVehicle);
 }
 
-function publicFleetVehicle(row: { _id: Types.ObjectId; name: string; registration: string; make?: string | null; model?: string | null; status: string; capabilityTags?: string[]; assignedDriverId?: Types.ObjectId | null }) {
+function publicFleetVehicle(row: { _id: Types.ObjectId; name: string; registration: string; make?: string | null; model?: string | null; status: string; capabilityTags?: string[]; assignedDriverId?: Types.ObjectId | null; photoAttachmentId?: Types.ObjectId | null }) {
   return {
     id: String(row._id),
     name: row.name,
@@ -438,7 +594,8 @@ function publicFleetVehicle(row: { _id: Types.ObjectId; name: string; registrati
     model: row.model ?? null,
     status: row.status,
     capabilityTags: row.capabilityTags ?? [],
-    assignedDriverId: row.assignedDriverId ? String(row.assignedDriverId) : null
+    assignedDriverId: row.assignedDriverId ? String(row.assignedDriverId) : null,
+    photoAttachmentId: row.photoAttachmentId ? String(row.photoAttachmentId) : null
   };
 }
 
@@ -448,25 +605,57 @@ export async function getFleetVehicle(id: string): Promise<unknown> {
   return publicFleetVehicle(row);
 }
 
-export async function updateFleetVehicle(id: string, input: { name?: string; registration?: string; make?: string | null; model?: string | null }): Promise<unknown> {
-  const row = await FleetVehicle.findById(id);
-  if (!row) throw AppError.notFound();
-  if (input.name !== undefined) row.name = input.name.trim();
-  if (input.make !== undefined) row.set('make', input.make?.trim() ? input.make.trim() : null);
-  if (input.model !== undefined) row.set('model', input.model?.trim() ? input.model.trim() : null);
-  if (input.registration !== undefined) row.registration = input.registration.trim().toUpperCase();
+export async function updateFleetVehicle(id: string, input: { name?: string; registration?: string; make?: string | null; model?: string | null; assignedDriverId?: string | null }): Promise<unknown> {
   try {
-    await row.save();
+    return await withTransaction(async session => {
+      const row = await FleetVehicle.findById(id).session(session);
+      if (!row) throw AppError.notFound();
+      const previousDriverId = row.assignedDriverId ? String(row.assignedDriverId) : null;
+      if (input.name !== undefined) row.name = input.name.trim();
+      if (input.make !== undefined) row.set('make', input.make?.trim() ? input.make.trim() : null);
+      if (input.model !== undefined) row.set('model', input.model?.trim() ? input.model.trim() : null);
+      if (input.registration !== undefined) row.registration = input.registration.trim().toUpperCase();
+      if (input.assignedDriverId !== undefined) {
+        if (input.assignedDriverId && !(await DriverProfile.findById(input.assignedDriverId).session(session))) throw AppError.notFound('Driver not found');
+        row.assignedDriverId = input.assignedDriverId ? new Types.ObjectId(input.assignedDriverId) : null;
+      }
+      await row.save({ session });
+      const nextDriverId = row.assignedDriverId ? String(row.assignedDriverId) : null;
+      if (input.assignedDriverId !== undefined && previousDriverId !== nextDriverId) {
+        const changedAt = new Date().toISOString();
+        const actorId = requireTenantContext().actor.id;
+        if (previousDriverId) {
+          await notifyDriver(session, previousDriverId, {
+            type: 'vehicle.assigned',
+            dedupKey: `vehicle:${id}:${previousDriverId}:${changedAt}:removed`,
+            actorId,
+            title: 'Vehicle assignment changed',
+            body: `${row.registration} is no longer assigned to you.`,
+            destination: { kind: 'driver_home' }
+          });
+        }
+        if (nextDriverId) {
+          await notifyDriver(session, nextDriverId, {
+            type: 'vehicle.assigned',
+            dedupKey: `vehicle:${id}:${nextDriverId}:${changedAt}:assigned`,
+            actorId,
+            title: 'Vehicle assigned',
+            body: `${row.registration} is now assigned to you.`,
+            destination: { kind: 'driver_home' }
+          });
+        }
+      }
+      return publicFleetVehicle(row);
+    });
   } catch (err) {
     if (isDuplicateKeyError(err)) throw new AppError('DUPLICATE', 'That registration is already in the fleet');
     throw err;
   }
-  return publicFleetVehicle(row);
 }
 
 export async function createShift(input: { name: string; startMinutes: number; endMinutes: number; graceMinutes?: number }): Promise<unknown> {
-  const created = await Shift.create({ name: input.name, startMinutes: input.startMinutes, endMinutes: input.endMinutes, graceMinutes: input.graceMinutes ?? 10, active: true });
-  return { id: String(created._id), name: created.name };
+  const { createShift: create } = await import('./shifts');
+  return create(input);
 }
 
 export async function scheduleShift(input: { employeeId: string; date: string; shiftId: string }): Promise<unknown> {

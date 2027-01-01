@@ -16,7 +16,7 @@ import {
   setSupportCookie
 } from '../../core/auth/http';
 import { AuditLog } from '../../core/audit/audit.model';
-import { Notification } from './models';
+import { User } from './models';
 import { requireTenantContext } from '../../core/db/tenant-context';
 import {
   acceptInvitation,
@@ -30,6 +30,8 @@ import {
   rotateRefreshToken
 } from './auth.service';
 import { cancelEmailChange, confirmEmailChange, requestEmailChange } from './email-change';
+import { workspace } from './workspace';
+import { listUserDevices, revokeDeviceAuth } from './session-revoke';
 import {
   addOwner,
   actorFrom,
@@ -204,6 +206,10 @@ mount(accessRouter, 'post', '/auth/token/refresh', 'public', [
 
 mount(accessRouter, 'post', '/auth/logout', 'authenticated', [
   asyncHandler(async (req, res) => {
+    const { driverHasActiveService } = await import('../ops/tracking');
+    if (await driverHasActiveService(req.auth!.userId)) {
+      throw AppError.conflict('Finish or cancel the active service before signing out');
+    }
     await logout(req.auth!);
     clearSessionCookie(res);
     clearSupportCookie(res);
@@ -214,6 +220,42 @@ mount(accessRouter, 'post', '/auth/logout', 'authenticated', [
 mount(accessRouter, 'get', '/auth/me', 'authenticated', [
   asyncHandler(async (req, res) => {
     sendData(res, await me(req.auth!));
+  })
+]);
+
+mount(accessRouter, 'get', '/auth/workspace', 'authenticated', [
+  asyncHandler(async (req, res) => {
+    sendData(res, await workspace(req.auth!));
+  })
+]);
+
+mount(accessRouter, 'get', '/auth/devices', 'authenticated', [
+  asyncHandler(async (req, res) => {
+    sendData(res, await listUserDevices(req.auth!.userId));
+  })
+]);
+
+mount(accessRouter, 'post', '/auth/devices/:deviceId/revoke', 'authenticated', [
+  asyncHandler(async (req, res) => {
+    await revokeDeviceAuth(req.auth!.userId, param(req, 'deviceId'));
+    sendData(res, { ok: true });
+  })
+]);
+
+mount(accessRouter, 'get', '/users/:id/devices', 'users.manage', [
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(param(req, 'id'));
+    if (!user) throw AppError.notFound();
+    sendData(res, await listUserDevices(String(user._id)));
+  })
+]);
+
+mount(accessRouter, 'post', '/users/:id/devices/:deviceId/revoke', 'users.manage', [
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(param(req, 'id'));
+    if (!user) throw AppError.notFound();
+    await revokeDeviceAuth(String(user._id), param(req, 'deviceId'));
+    sendData(res, { ok: true });
   })
 ]);
 
@@ -638,48 +680,6 @@ mount(accessRouter, 'post', '/approvals/:id/decide', 'authenticated', [
       return { statusCode: 200, body };
     });
     sendData(res, result.body);
-  })
-]);
-
-mount(accessRouter, 'get', '/notifications', 'authenticated', [
-  asyncHandler(async (req, res) => {
-    if (!req.auth?.companyId) {
-      sendData(res, []);
-      return;
-    }
-    const rows = await Notification.find({ userId: req.auth.userId }).sort({ createdAt: -1 }).limit(50);
-    sendData(
-      res,
-      rows.map(row => ({
-        id: String(row._id),
-        type: row.type,
-        title: row.title,
-        body: row.body,
-        link: row.link,
-        readAt: row.readAt,
-        createdAt: row.createdAt
-      }))
-    );
-  })
-]);
-
-mount(accessRouter, 'post', '/notifications/:id/read', 'authenticated', [
-  validate({ params: z.object({ id: zObjectId }).strict() }),
-  asyncHandler(async (req, res) => {
-    const row = await Notification.findOneAndUpdate(
-      { _id: param(req, 'id'), userId: req.auth!.userId },
-      { $set: { readAt: new Date() } },
-      { new: true }
-    );
-    if (!row) throw AppError.notFound();
-    sendData(res, { id: String(row._id), readAt: row.readAt });
-  })
-]);
-
-mount(accessRouter, 'post', '/notifications/read-all', 'authenticated', [
-  asyncHandler(async (req, res) => {
-    await Notification.updateMany({ userId: req.auth!.userId, readAt: null }, { $set: { readAt: new Date() } });
-    sendData(res, { ok: true });
   })
 ]);
 

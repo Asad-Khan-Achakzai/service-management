@@ -57,15 +57,15 @@ export default function DispatchRoute() {
       {list.error ? <ErrorState message={list.error instanceof Error ? list.error.message : 'Could not load dispatch'} onRetry={() => list.refetch()} /> : null}
       {(list.data ?? []).length === 0 && !list.isLoading ? <EmptyState title="No jobs waiting for assignment" /> : null}
       {(list.data ?? []).map(row => (
-        <ListRow key={row.id} title={row.reference} subtitle={row.customer?.name ?? 'No customer'} meta={row.location?.address ?? undefined} onPress={() => setSelected(row)} />
+        <ListRow key={row.id} title={row.title || row.reference} subtitle={row.customer?.name ?? 'No customer'} meta={row.location?.address ?? undefined} onPress={() => setSelected(row)} />
       ))}
       {selected ? (
         <Card>
-          <Text style={type.section}>{selected.reference}</Text>
+          <Text style={type.section}>{selected.title || selected.reference}</Text>
           {(recs.data ?? []).map(driver => (
             <Button
               key={driver.id}
-              label={driver.eligible ? `Offer ${driver.name || driver.id}` : `${driver.name || driver.id} · ${driver.excludedReason}`}
+              label={driver.eligible ? `Offer ${driver.name || driver.id} · ${driver.explanation || 'Available'}` : `${driver.name || driver.id} · ${driver.excludedReason}`}
               disabled={!session.online || driver.eligible === false}
               onPress={() => assign(driver.id)}
             />

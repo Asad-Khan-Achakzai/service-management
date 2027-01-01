@@ -4,6 +4,7 @@ export interface StreamClient {
   id: string;
   companyId: string;
   userId?: string;
+  sessionId?: string;
   permissions: Set<string>;
   res: Response;
 }
@@ -18,9 +19,15 @@ export interface RealtimeEvent {
 }
 
 /**
- * In-process Server-Sent-Events hub (plan section 16). Each API instance keeps its own
- * connected clients and pushes events the relay hands it. Delivery to a browser is best
- * effort; correctness comes from REST refetch and reconnect replay.
+ * In-process Server-Sent-Events hub (plan section 16).
+ *
+ * Single-process limit: the outbox relay hands each event to exactly one API process, and
+ * only browsers connected to that process hear it. Nothing is lost, because clients refetch
+ * on connect and poll while disconnected, but live updates would be delayed for browsers on
+ * another instance. Before running more than one instance, every instance must observe
+ * committed rows itself (a MongoDB change stream on notifications and outbox events feeding
+ * `hub.publish`), and `closeUser`/`closeSession` must be broadcast the same way. The
+ * dispatchers and the job queue already use database leases and are safe to run in parallel.
  */
 class RealtimeHub {
   private clients = new Map<string, StreamClient>();
@@ -39,6 +46,32 @@ class RealtimeHub {
       if (client.companyId !== event.companyId) continue;
       if (!this.isAudience(client, event)) continue;
       this.write(client, event);
+    }
+  }
+
+  /** End every stream of a user whose access was revoked. The browser's reconnect is then refused. */
+  closeUser(userId: string): void {
+    this.closeWhere(client => client.userId === userId);
+  }
+
+  closeSession(sessionId: string): void {
+    this.closeWhere(client => client.sessionId === sessionId);
+  }
+
+  closeCompany(companyId: string): void {
+    this.closeWhere(client => client.companyId === companyId);
+  }
+
+  /** On shutdown. An open stream would keep this process alive with nothing left to publish. */
+  closeAll(): void {
+    this.closeWhere(() => true);
+  }
+
+  private closeWhere(match: (client: StreamClient) => boolean): void {
+    for (const client of [...this.clients.values()]) {
+      if (!match(client)) continue;
+      this.clients.delete(client.id);
+      client.res.end();
     }
   }
 

@@ -10,8 +10,14 @@
     "build": "pnpm --filter @vsp/shared build && pnpm --filter @vsp/api build && pnpm --filter @vsp/web build",
     "dev:api": "pnpm --filter @vsp/api dev",
     "dev:web": "pnpm --filter @vsp/web dev",
+    "dev:mobile": "pnpm --filter @vsp/mobile start",
     "lint": "pnpm -r lint",
     "test": "pnpm --filter @vsp/api test",
     "typecheck": "pnpm -r typecheck"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "expo-constants": "patches/expo-constants.patch"
+    }
   }
 }

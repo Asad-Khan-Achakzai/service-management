@@ -30,6 +30,8 @@ export interface PublicUser {
   roleId: string | null;
   status: string;
   permissionKeys?: string[];
+  employeeId?: string | null;
+  photoAttachmentId?: string | null;
 }
 
 export interface SessionView {
@@ -46,9 +48,12 @@ export interface SessionView {
     status: string;
     settings: { managerCreation: string; locale: string };
     modules: Record<string, boolean>;
+    logoAttachmentId?: string | null;
   } | null;
   support: { id: string; companyId: string; expiresAt: string; readOnly: true } | null;
   pendingChallenge: string | null;
+  employeeId?: string | null;
+  photoAttachmentId?: string | null;
 }
 
 declare global {

@@ -21,6 +21,7 @@ export interface CompanyDoc {
   policies?: Record<string, unknown>;
   modules: Record<string, boolean>;
   sessionGeneration: number;
+  logoAttachmentId?: Types.ObjectId | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -46,7 +47,8 @@ const companySchema = new Schema<CompanyDoc>(
      */
     policies: { type: Schema.Types.Mixed, default: () => ({}) },
     modules: { type: Schema.Types.Mixed, default: {} },
-    sessionGeneration: { type: Number, required: true, default: 0 }
+    sessionGeneration: { type: Number, required: true, default: 0 },
+    logoAttachmentId: { type: Schema.Types.ObjectId, default: null }
   },
   { timestamps: true }
 );
@@ -256,6 +258,8 @@ const refreshSchema = new Schema<RefreshTokenDoc>(
 );
 refreshSchema.index({ tokenHash: 1 }, { unique: true });
 refreshSchema.index({ familyId: 1 });
+refreshSchema.index({ userId: 1, deviceId: 1 });
+refreshSchema.index({ accessSessionId: 1 });
 refreshSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const RefreshToken = globalModel<RefreshTokenDoc>('RefreshToken', refreshSchema);
@@ -333,8 +337,23 @@ export interface NotificationDoc {
   title: string;
   body: string;
   link?: string | null;
+  category?: string | null;
+  priority?: string | null;
+  destination?: { kind: string; id?: string | null } | null;
+  /** False when the user hid this category. Such rows never appear or count, but still deduplicate. */
+  inApp?: boolean;
   readAt?: Date | null;
+  readSource?: 'inbox' | 'push' | 'system' | null;
+  openedFromPushAt?: Date | null;
+  /** Groups notifications about one changing subject, for example `offer:<assignmentId>`. */
+  subjectKey?: string | null;
+  /** Permissions of which the recipient must still hold one before a push is sent. */
+  requires?: string[] | null;
+  /** Values the relevance check compares again before a push is sent. */
+  context?: Record<string, unknown> | null;
+  announcementId?: Types.ObjectId | null;
   dedupKey: string;
+  deleteAt?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -346,13 +365,28 @@ const notificationSchema = new Schema<NotificationDoc>(
     title: { type: String, required: true },
     body: { type: String, required: true },
     link: { type: String, default: null },
+    category: { type: String, default: null },
+    priority: { type: String, default: null },
+    destination: { type: new Schema({ kind: { type: String, required: true }, id: { type: String, default: null } }, { _id: false }), default: null },
+    inApp: { type: Boolean, default: true },
     readAt: { type: Date, default: null },
-    dedupKey: { type: String, required: true }
+    readSource: { type: String, default: null },
+    openedFromPushAt: { type: Date, default: null },
+    subjectKey: { type: String, default: null },
+    requires: { type: [String], default: null },
+    context: { type: Schema.Types.Mixed, default: null },
+    announcementId: { type: Schema.Types.ObjectId, default: null },
+    dedupKey: { type: String, required: true },
+    deleteAt: { type: Date, default: null }
   },
   { timestamps: true }
 );
 notificationSchema.index({ companyId: 1, userId: 1, readAt: 1, createdAt: -1 });
 notificationSchema.index({ companyId: 1, userId: 1, dedupKey: 1 }, { unique: true });
+notificationSchema.index({ companyId: 1, userId: 1, createdAt: -1, _id: -1 });
+notificationSchema.index({ companyId: 1, subjectKey: 1 }, { partialFilterExpression: { subjectKey: { $type: 'string' } } });
+notificationSchema.index({ companyId: 1, announcementId: 1 }, { partialFilterExpression: { announcementId: { $type: 'objectId' } } });
+notificationSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 });
 
 export const Notification = tenantModel<NotificationDoc>('Notification', notificationSchema);
 

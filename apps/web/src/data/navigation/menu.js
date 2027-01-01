@@ -44,13 +44,14 @@ export function buildMenu(session) {
 function companyMenu() {
   return [
     { label: 'Dashboard', href: '/home', icon: 'tabler-layout-dashboard' },
-    { label: 'Services', href: '/services', icon: 'tabler-tool', permission: 'services.create' },
+    { label: 'Services', href: '/services', icon: 'tabler-tool', permission: ['services.view', 'services.create'] },
     { label: 'Dispatch', href: '/dispatch', icon: 'tabler-route', permission: 'dispatch.assign' },
     { label: 'My jobs', href: '/driver', icon: 'tabler-steering-wheel' },
     { label: 'Customers', href: '/customers', icon: 'tabler-address-book', permission: 'customers.manage' },
     { label: 'Catalogue', href: '/catalogue', icon: 'tabler-list-details', permission: 'catalogue.manage' },
     { label: 'People', href: '/people', icon: 'tabler-users', permission: 'employees.manage' },
     { label: 'Attendance', href: '/attendance', icon: 'tabler-clock', permission: 'attendance.view' },
+    { label: 'Shifts', href: '/shifts', icon: 'tabler-calendar-time', permission: ['attendance.view', 'schedules.manage', 'employees.manage'] },
     { label: 'Live drivers', href: '/presence', icon: 'tabler-map-pin', permission: 'tracking.view' },
     { label: 'Fleet', href: '/fleet', icon: 'tabler-truck', permission: 'fleet.manage' },
     { label: 'Finance', href: '/finance', icon: 'tabler-report-money', permission: 'finance.reports.view' },
@@ -67,6 +68,7 @@ function companyMenu() {
         { label: 'Approvals', href: '/admin/approvals' },
         { label: 'Support access', href: '/admin/support', permission: 'support_access.decide' },
         { label: 'Notifications', href: '/admin/notifications' },
+        { label: 'Announcements', href: '/admin/announcements', permission: 'announcements.manage' },
         { label: 'Audit log', href: '/admin/audit', permission: 'audit.view' },
         { label: 'Company settings', href: '/admin/settings', permission: 'settings.manage' }
       ]
