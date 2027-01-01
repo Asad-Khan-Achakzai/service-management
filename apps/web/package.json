@@ -4,14 +4,13 @@
   "license": "Commercial",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack -p 3000",
-    "build": "next build",
+    "dev": "pnpm build:icons && next dev --turbopack -p 3000",
+    "build": "pnpm build:icons && next build",
     "start": "next start -p 3000",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
     "lint:fix": "eslint . --ext .js,.jsx,.ts,.tsx --fix",
     "format": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\"",
     "build:icons": "tsx src/assets/iconify-icons/bundle-icons-css.mjs",
-    "postinstall": "npm run build:icons",
     "clean": "rm -rf .next",
     "clear": "rm -rf node_modules .next"
   },

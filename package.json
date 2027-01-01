@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @vsp/shared build && pnpm --filter @vsp/api build && pnpm --filter @vsp/web build",
+    "build:api": "pnpm --filter @vsp/shared build && pnpm --filter @vsp/api build",
     "dev:api": "pnpm --filter @vsp/api dev",
     "dev:web": "pnpm --filter @vsp/web dev",
     "dev:mobile": "pnpm --filter @vsp/mobile start",

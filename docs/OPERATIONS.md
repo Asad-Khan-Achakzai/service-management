@@ -57,6 +57,22 @@ Do not copy the local development database. Initialize a new `service_management
 
 ### Render API service
 
-Build `@vsp/shared` and `@vsp/api`. Start with `pnpm --filter @vsp/api start` from the repo root, or `node dist/index.js` from `apps/api`. Migrations currently run through `tsx`, so the build must install devDependencies or a one-off job must have them.
+Use these commands from the repo root. Do not use a full `pnpm install` or root `pnpm build` on the API service: those install or build web and mobile as well.
+
+Build command:
+
+```bash
+pnpm install --frozen-lockfile --filter @vsp/api... --prod=false && pnpm build:api
+```
+
+`--filter @vsp/api...` installs only `@vsp/api` and `@vsp/shared`. `--prod=false` is required because Render sets `NODE_ENV=production` during build, and compilation still needs TypeScript. `pnpm build:api` builds `@vsp/shared` first, then `@vsp/api`.
+
+Start command:
+
+```bash
+pnpm --filter @vsp/api start
+```
+
+Migrations currently run through `tsx`, so a one-off job must install with `--prod=false` as well.
 
 Mandatory Render variables: `NODE_ENV=production`, `PORT`, `MONGODB_URI`, `MONGODB_DB=service_management`, `WEB_ORIGIN`, `MEDIA_STORAGE_PROVIDER=r2`, `R2_ACCOUNT_ID`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET=vps`, `R2_REGION=auto`. Supply the Atlas URI, R2 secrets, production web origin, and first platform admin credentials manually. After first boot, rotate the seed password.
